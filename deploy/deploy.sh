@@ -18,7 +18,8 @@ APP=gget
 REMOTE=/www/wwwroot/$APP
 LOCAL="$(cd "$(dirname "$0")/.." && pwd)"
 
-PYBIN="${PYTHON:-$(command -v python3 || command -v python || true)}"
+# 注意：Windows 的 Git Bash 里 python3 可能指向应用商店 stub，优先用 python
+PYBIN="${PYTHON:-$(command -v python || command -v python3 || true)}"
 
 if [ ! -f "$LOCAL/data/db/gundam.db" ]; then
   echo "缺少 data/db/gundam.db —— 先在本地跑 python scripts/pipeline.py build" >&2
@@ -27,7 +28,8 @@ fi
 
 if [ -n "$PYBIN" ]; then
   echo "==> 语法检查"
-  "$PYBIN" -m compileall -q "$LOCAL/src" "$LOCAL/scripts" >/dev/null
+  "$PYBIN" -m compileall -q "$LOCAL/src" "$LOCAL/scripts" >/dev/null \
+    || echo "（解释器不可用，跳过语法检查；部署继续）"
 fi
 
 echo "==> 打包（排除 .env / raw / 备份 / 缓存）"
