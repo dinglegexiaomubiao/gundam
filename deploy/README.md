@@ -13,10 +13,9 @@
 ## 首次上线（已完成，换服务器时才需要）
 
 ```bash
-# 1. 代码 + 数据库（本地先确保 data/db/gundam.db 存在）
-SERVER=root@47.115.130.170 bash deploy/deploy.sh
-#    首次建议附带抓取缓存，避免第一次 cron 退化成全量重抓（约 40 分钟）
-WITH_RAW=1 SERVER=root@47.115.130.170 bash deploy/deploy.sh
+# 1. 代码 + 数据库（首次必须 WITH_DB=1；本地先确保 data/db/gundam.db 存在）
+WITH_DB=1 WITH_RAW=1 SERVER=root@47.115.130.170 bash deploy/deploy.sh
+#    WITH_RAW 附带抓取缓存，避免第一次 cron 退化成全量重抓（约 40 分钟）
 
 # 2. nginx + 证书
 ssh root@47.115.130.170
@@ -42,7 +41,10 @@ pm2 save
 SERVER=root@47.115.130.170 bash deploy/deploy.sh
 ```
 
-只传代码和库，不动 `data/raw`（285MB 抓取缓存留在服务器上）。
+只传代码，**不传数据库**，也不动 `data/raw`（285MB 抓取缓存留在服务器上）。
+
+数据库由服务器 cron 维护：默认部署不会覆盖线上数据。
+只有首次上线或需要强制重置时才加 `WITH_DB=1`。
 
 ## 手动触发一次线上更新
 

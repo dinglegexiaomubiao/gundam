@@ -5,8 +5,9 @@
 #   SERVER=root@1.2.3.4 bash deploy/deploy.sh
 #   SERVER=root@1.2.3.4 KEY=~/.ssh/id_ed25519_laroja bash deploy/deploy.sh
 #   WITH_RAW=1 SERVER=root@1.2.3.4 bash deploy/deploy.sh    # 同时上传 data/raw 抓取缓存
+#   WITH_DB=1  SERVER=root@1.2.3.4 bash deploy/deploy.sh    # 首次上线 / 强制重置才带数据库
 #
-# 做什么：打包代码 + 本地数据库 -> 上传 -> 解压 -> 重启 PM2 -> 健康检查
+# 做什么：打包代码（默认不含数据库）-> 上传 -> 解压 -> 重启 PM2 -> 健康检查
 # 不做什么：不改 nginx、不动 cron（首次上线步骤见 deploy/README.md）
 #
 # 前提：本地已有 data/db/gundam.db（被 .gitignore 忽略，不进仓库）。
@@ -21,9 +22,17 @@ LOCAL="$(cd "$(dirname "$0")/.." && pwd)"
 # 注意：Windows 的 Git Bash 里 python3 可能指向应用商店 stub，优先用 python
 PYBIN="${PYTHON:-$(command -v python || command -v python3 || true)}"
 
-if [ ! -f "$LOCAL/data/db/gundam.db" ]; then
-  echo "缺少 data/db/gundam.db —— 先在本地跑 python scripts/pipeline.py build" >&2
+# 数据库与 manifest 是「服务器运行时数据」：cron 每天 update 会写它们。
+# 默认绝不能随部署覆盖，否则会把线上更新的新库冲回本地旧库（踩过这个坑）。
+# 首次上线 / 需要强制重置时才用 WITH_DB=1。
+if [ "${WITH_DB:-0}" = "1" ] && [ ! -f "$LOCAL/data/db/gundam.db" ]; then
+  echo "WITH_DB=1 但缺少 data/db/gundam.db —— 先在本地跑 python scripts/pipeline.py build" >&2
   exit 1
+fi
+
+DB_PARTS=""
+if [ "${WITH_DB:-0}" = "1" ]; then
+  DB_PARTS="data/db/gundam.db data/meta/manifest.json"
 fi
 
 if [ -n "$PYBIN" ]; then
@@ -32,7 +41,8 @@ if [ -n "$PYBIN" ]; then
     || echo "（解释器不可用，跳过语法检查；部署继续）"
 fi
 
-echo "==> 打包（排除 .env / raw / 备份 / 缓存）"
+echo "==> 打包（排除 .env / raw / 备份 / 缓存；默认不含数据库）"
+# shellcheck disable=SC2086
 tar czf /tmp/$APP.tgz -C "$LOCAL" \
   --exclude='__pycache__' \
   --exclude='*.pyc' \
@@ -45,8 +55,7 @@ tar czf /tmp/$APP.tgz -C "$LOCAL" \
   --exclude='tests' \
   --exclude='*.log' \
   --exclude='*.docx' \
-  src web scripts deploy \
-  data/db/gundam.db data/meta/manifest.json \
+  src web scripts deploy $DB_PARTS \
   ecosystem.gget.config.js README.md MAINTENANCE.md
 
 if [ "${WITH_RAW:-0}" = "1" ]; then
