@@ -71,6 +71,23 @@ python -m unittest discover -s tests -t .
 - 云端 Neon（如已配置 `NEON_DB_URL`）：update 完成后可手动同步
   （Web 概览页「上传本地到服务器」，或 `python scripts/migrate_cloud.py`）。
 
+## 线上环境维护
+
+线上站 https://gget.playerallocationsystem.online 的数据**由服务器 cron 自动跟进**，日常不需要本地介入：
+
+| 频率 | 做什么 | 命令 |
+|---|---|---|
+| 每日 05:00 | 增量 update + 重启只读服务 | 服务器 cron 自动 |
+| 每月 1 日 01:30 | 全量 update --full | 服务器 cron 自动 |
+
+- 日志：服务器 `/www/wwwroot/gget/logs/update.log`
+- 手动触发一次：
+  `pm2 start /www/wwwroot/gget/deploy/update_cron.sh --name gget-update --no-autorestart --interpreter bash`
+- 失败处理：update 内置快照与回滚，失败时保留旧库；快照在 `/www/wwwroot/gget/data/backup/`
+- **线上是只读的**（nginx 只放行 GET/HEAD），要改数据只能在本地改完重新部署
+- 改了代码/前端必须重新部署才生效：`SERVER=root@47.115.130.170 bash deploy/deploy.sh`
+- 不要把 `webapp.py` 的写接口开放到公网：它们没有鉴权
+
 ## 数据来源与礼貌抓取
 
 - 来源：`https://soshage.com/ggetapi/zh-CN/...`（仅 zh-CN）。

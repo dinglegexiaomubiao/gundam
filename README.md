@@ -3,6 +3,22 @@
 个人游戏资料库：抓取 [soshage.com/gget](https://soshage.com/gget/) 的数据（仅 zh-CN 语言），
 用于机体 / 驾驶员 / 支援角色配对与伤害计算。
 
+## 线上部署
+
+已部署为**只读**线上站：**https://gget.playerallocationsystem.online**
+
+| 项 | 值 |
+|---|---|
+| 服务器目录 | `/www/wwwroot/gget` |
+| 进程 | PM2 app `gget` → `python3 scripts/pipeline.py serve --port 8765`（只绑 127.0.0.1） |
+| 反代 | nginx + Let's Encrypt，只放行 GET/HEAD，写接口一律 405 |
+| 数据更新 | 服务器 cron：每日 05:00 增量、每月 1 日 01:30 全量（`deploy/update_cron.sh`） |
+| 重新部署 | `SERVER=root@47.115.130.170 bash deploy/deploy.sh` |
+
+本地开发仍是 `python scripts/pipeline.py serve --port 8765`，与线上互不影响；
+线上数据由服务器 cron 自动跟进，只有改了代码/数据准备发布时才需要重新部署。
+部署与首次上线步骤见 [deploy/README.md](deploy/README.md)。
+
 ## 数据来源
 
 - 站点自带 JSON API：`https://soshage.com/ggetapi/zh-CN/...`
