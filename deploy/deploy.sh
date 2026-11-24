@@ -61,7 +61,9 @@ if [ "${WITH_RAW:-0}" = "1" ]; then
 fi
 
 echo "==> 解压到 $REMOTE"
-ssh -i "$KEY" "$SERVER" "mkdir -p $REMOTE/logs && tar xzf /tmp/$APP.tgz -C $REMOTE && rm -f /tmp/$APP.tgz"
+# tar 会覆盖 deploy/*.sh，Windows 打包记录的权限可能是 644，必须补回执行位，
+# 否则服务器 cron 调 update_cron.sh 会 permission denied。
+ssh -i "$KEY" "$SERVER" "mkdir -p $REMOTE/logs && tar xzf /tmp/$APP.tgz -C $REMOTE && rm -f /tmp/$APP.tgz; chmod +x $REMOTE/deploy/*.sh 2>/dev/null || true"
 
 if [ "${WITH_RAW:-0}" = "1" ]; then
   echo "==> 解压 data/raw"
