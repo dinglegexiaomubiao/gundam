@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 from . import config
@@ -1379,45 +1380,43 @@ def _ensure_columns(conn) -> None:
 
 
 def build_db(on_progress=None) -> None:
-    conn = _conn()
-    conn.executescript(SCHEMA)
-    _ensure_columns(conn)
-    if on_progress:
-        on_progress("构建：系列与阵营", 0, 5)
-    print("构建 tag_id -> tag_name 映射…")
-    tag_map = _build_tag_map()
-    conn.executemany(
-        "INSERT OR REPLACE INTO tag (id, name) VALUES (?,?)",
-        sorted(tag_map.items()),
-    )
-    ingest_series_faction(conn)
-    if on_progress:
-        on_progress("构建：系列与阵营", 1, 5)
-    ingest_units(conn, tag_map)
-    if on_progress:
-        on_progress("构建：机体", 2, 5)
-    ingest_characters(conn, tag_map)
-    if on_progress:
-        on_progress("构建：驾驶员", 3, 5)
-    ingest_supporters(conn, tag_map)
-    if on_progress:
-        on_progress("构建：支援角色", 4, 5)
-    built_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_at', ?)", (built_at,))
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('star_multipliers', ?)",
-        (json.dumps({int(k): v for k, v in STAR_MULT.items()}, ensure_ascii=False),),
-    )
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('star_labels', ?)",
-        (json.dumps({int(k): v for k, v in STAR_LABEL.items()}, ensure_ascii=False),),
-    )
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('star_formula', ?)",
-        ("星级基础值=floor(基础值×倍率)；最终值=floor(星级基础值×(1+能力加成%))；倍率 0★=1.0/1★=1.2/2★=1.3/3★=1.4",),
-    )
-    conn.commit()
-    conn.close()
+    with closing(_conn()) as conn, conn:
+        conn.executescript(SCHEMA)
+        _ensure_columns(conn)
+        if on_progress:
+            on_progress("构建：系列与阵营", 0, 5)
+        print("构建 tag_id -> tag_name 映射…")
+        tag_map = _build_tag_map()
+        conn.executemany(
+            "INSERT OR REPLACE INTO tag (id, name) VALUES (?,?)",
+            sorted(tag_map.items()),
+        )
+        ingest_series_faction(conn)
+        if on_progress:
+            on_progress("构建：系列与阵营", 1, 5)
+        ingest_units(conn, tag_map)
+        if on_progress:
+            on_progress("构建：机体", 2, 5)
+        ingest_characters(conn, tag_map)
+        if on_progress:
+            on_progress("构建：驾驶员", 3, 5)
+        ingest_supporters(conn, tag_map)
+        if on_progress:
+            on_progress("构建：支援角色", 4, 5)
+        built_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_at', ?)", (built_at,))
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('star_multipliers', ?)",
+            (json.dumps({int(k): v for k, v in STAR_MULT.items()}, ensure_ascii=False),),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('star_labels', ?)",
+            (json.dumps({int(k): v for k, v in STAR_LABEL.items()}, ensure_ascii=False),),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('star_formula', ?)",
+            ("星级基础值=floor(基础值×倍率)；最终值=floor(星级基础值×(1+能力加成%))；倍率 0★=1.0/1★=1.2/2★=1.3/3★=1.4",),
+        )
     print(f"数据库已写入 {config.DB_PATH}（{built_at}）")
 
     # 生成机体→原作驾驶员显式映射表（懒加载，避免模块级循环依赖）

@@ -32,11 +32,11 @@ from .cloud import (
 from .damage import CRITICAL_CORRECTION, CombatantStats, DamageContext, calculate_damage
 from . import pairing
 from .db import (
-    build_db,
     ingest_one_character,
     recompute_character_derived,
 )
-from .fetch import collect_stage_ids, fetch_all
+from .fetch import collect_stage_ids
+from .maintain import UPDATE_FAILED, read_update_status, run_update
 from .labels import (
     ACQUISITION_ROUTE,
     ATK_UP_RE,
@@ -140,6 +140,7 @@ def _run_crawl_worker(preserve: list | None) -> None:
                     _crawl_state["detail"] = f"{phase_label} 进行中…"
                 # 依据阶段标签定位主要步骤索引（用于前端步骤条高亮）
                 if "构建" in phase_label:
+                    _crawl_state["step"] = "build"
                     _crawl_state["step_index"] = 4
                 elif phase_label == "系列与阵营":
                     _crawl_state["step_index"] = 0
@@ -157,32 +158,23 @@ def _run_crawl_worker(preserve: list | None) -> None:
             restore_unit_locally,
         )
 
-        unit_ids, char_ids = _parse_preserve(preserve)
-        unit_snaps: dict[int, dict] = {}
-        for uid in unit_ids:
-            snap = _unit_local(uid)
-            if snap:
-                unit_snaps[uid] = snap
-        char_snaps: dict[int, dict] = {}
-        for cid in char_ids:
-            snap = _character_local(cid)
-            if snap:
-                char_snaps[cid] = snap
-        fetch_all(on_progress=prog)
-        _crawl_state["step"] = "build"
-        build_db(on_progress=prog)
-        for uid, snap in unit_snaps.items():
-            try:
-                restore_unit_locally(snap)
-                print(f"已保留机体编辑: {uid}")
-            except Exception as exc:  # noqa: BLE001
-                print(f"保留机体 {uid} 失败: {exc}")
-        for cid, snap in char_snaps.items():
-            try:
-                restore_character_locally(snap)
-                print(f"已保留驾驶员编辑: {cid}")
-            except Exception as exc:  # noqa: BLE001
-                print(f"保留驾驶员 {cid} 失败: {exc}")
+        def prepare_build():
+            unit_ids, char_ids = _parse_preserve(preserve)
+            unit_snaps = [_unit_local(uid) for uid in unit_ids]
+            char_snaps = [_character_local(cid) for cid in char_ids]
+
+            def restore_edits():
+                for snap in filter(None, unit_snaps):
+                    restore_unit_locally(snap)
+                for snap in filter(None, char_snaps):
+                    restore_character_locally(snap)
+
+            return restore_edits
+
+        rc = run_update(on_progress=prog, prepare_build=prepare_build, report=False)
+        if rc == UPDATE_FAILED:
+            status = read_update_status()
+            _crawl_state["error"] = (status.get("message") if status.get("state") == "failed" else None) or "数据更新失败，请查看服务日志。"
         _crawl_state["step"] = "done"
     except Exception as exc:  # noqa: BLE001
         _crawl_state["error"] = str(exc)
@@ -198,6 +190,7 @@ def start_crawl(preserve: list | None = None) -> dict:
             return {"ok": False, "message": "爬取已在进行中"}
         unit_ids, char_ids = _parse_preserve(preserve)
         n = len(unit_ids) + len(char_ids)
+        _crawl_state.update(running=True, error=None)
         threading.Thread(
             target=_run_crawl_worker, args=(preserve,), daemon=True
         ).start()
@@ -1414,6 +1407,7 @@ def _expected_counts() -> dict:
 def api_summary() -> dict:
     counts = {t: 0 for t in SUMMARY_TABLES}
     built = None
+    last_complete_update_at = None
     db_ok = False
     if config.DB_PATH.exists():
         conn = None
@@ -1427,6 +1421,10 @@ def api_summary() -> dict:
                 "SELECT value FROM meta WHERE key='built_at'"
             ).fetchone()
             built = row[0] if row else None
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key='last_complete_update_at'"
+            ).fetchone()
+            last_complete_update_at = row[0] if row else None
             db_ok = True
         except sqlite3.Error:
             db_ok = False
@@ -1437,6 +1435,8 @@ def api_summary() -> dict:
         "counts": counts,
         "expected": _expected_counts(),
         "built_at": built,
+        "last_complete_update_at": last_complete_update_at,
+        "update_status": read_update_status(),
         "db_exists": config.DB_PATH.exists(),
         "db_has_data": sum(counts.values()) > 0,
         "db_size_mb": (

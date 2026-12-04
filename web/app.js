@@ -742,6 +742,18 @@ async function loadSummary() {
   const builtInfo = d.db_has_data && d.built_at
     ? `<div class="op-msg" id="ov-msg">构建时间：${esc(d.built_at)}<br>数据来源：soshage.com/gget（zh-CN）</div>`
     : `<div class="op-msg" id="ov-msg">当前没有数据，可通过「导入数据库」恢复，或点击「爬取数据」全量抓取。</div>`;
+  const update = d.update_status || {};
+  const updateLabel = { complete: "完整更新", partial: "部分更新", failed: "更新失败" }[update.state];
+  const updateFailures = update.failures || [];
+  const updateInfo = `<div class="op-msg">
+    <div>上次完整更新：${esc(d.last_complete_update_at || "暂无记录")}</div>
+    ${updateLabel ? `<div>最近尝试：${esc(update.finished_at || "")}（${updateLabel}）</div>
+      <div>${esc(update.message || "")}</div>` : ""}
+    ${updateFailures.length ? `<details>
+      <summary>失败明细（显示 ${updateFailures.length} / ${update.failure_count} 条）</summary>
+      <ul>${updateFailures.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>
+    </details>` : ""}
+  </div>`;
 
   $("#tab-overview").innerHTML = `
     <div class="overview-dashboard">
@@ -783,6 +795,7 @@ async function loadSummary() {
           </button>
           <input type="file" id="ov-import-file" accept=".db" class="hidden">
         </div>
+        ${updateInfo}
         ${builtInfo}
       </aside>
 
@@ -1068,26 +1081,16 @@ function pollCrawlStatus(btn, msg) {
   const tick = async () => {
     try {
       const res = await api("/api/crawl-status");
-      if (res.error) {
-        btn.disabled = false;
-        msg.innerHTML = `<span style="color:var(--error)">爬取失败：${esc(res.error)}</span>`;
-        return;
-      }
       if (res.running) {
         renderCrawlProgress(msg, res);
         setTimeout(tick, 2000);
         return;
       }
-      btn.disabled = false;
-      if (res.step === "done") {
-        msg.innerHTML = `<span style="color:var(--ok)">✓ 爬取完成，数据库已更新</span>`;
-        setTimeout(loadSummary, 1200);
-      } else {
-        loadSummary();
-      }
+      await loadSummary();
+      if (res.error) $("#ov-msg").textContent = res.error;
     } catch (e) {
-      btn.disabled = false;
-      msg.textContent = "查询爬取状态失败：" + (e.message || e);
+      ($("#ov-crawl") || btn).disabled = false;
+      ($("#ov-msg") || msg).textContent = "查询爬取状态失败：" + (e.message || e);
     }
   };
   setTimeout(tick, 2000);

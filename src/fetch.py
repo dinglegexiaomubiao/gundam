@@ -39,7 +39,7 @@ def _fetch_many(kind: str, ids: list, path_prefix: str, refresh: bool = False,
         print(f"  [{kind}] 批次 {batch_start // config.BATCH_SIZE + 1} "
               f"({len(batch)} 条)，已累计 {total_done}/{total}")
         done = 0
-        aborted = False
+        abort_reason = None
         force = force_ids or ()
 
         def one(item_id: int):
@@ -47,6 +47,8 @@ def _fetch_many(kind: str, ids: list, path_prefix: str, refresh: bool = False,
             if not refresh and item_id not in force and (config.RAW_DIR / rel).exists():
                 return "skip", item_id
             data = api.http_get_json(f"{path_prefix}/{item_id}")
+            if kind == "unit" and (not isinstance(data, dict) or data.get("id") != item_id):
+                raise ValueError("返回的详情格式或 ID 与请求不符")
             _save(rel, data)
             return "ok", item_id
 
@@ -59,8 +61,9 @@ def _fetch_many(kind: str, ids: list, path_prefix: str, refresh: bool = False,
                     status, _ = fut.result()
                     if status == "ok":
                         total_done += 1
-                except RateLimitAbort:
-                    aborted = True
+                except RateLimitAbort as exc:
+                    if abort_reason is None:
+                        abort_reason = f"{path_prefix}/{item_id}: {exc}"
                     total_done += 1
                 except Exception as exc:
                     failures.append((item_id, str(exc)))
@@ -70,13 +73,9 @@ def _fetch_many(kind: str, ids: list, path_prefix: str, refresh: bool = False,
                     if on_progress:
                         on_progress(kind, batch_start + done, total)
 
-        if on_progress:
-            on_progress(kind, total, total)
-
-        if aborted:
+        if abort_reason:
             raise RateLimitAbort(
-                f"[{kind}] 触发站点限流（403/429），已终止任务保护 IP；"
-                f"已完成 {total_done} 条，下次运行会自动续传"
+                f"触发站点限流，已终止抓取：{abort_reason}"
             )
 
         if batch_start + config.BATCH_SIZE < total:
@@ -86,10 +85,17 @@ def _fetch_many(kind: str, ids: list, path_prefix: str, refresh: bool = False,
     return failures
 
 
+def _fetch_list(path: str, params: dict | None = None, *, allow_empty: bool = False) -> list:
+    data = api.http_get_json(path, params) if params else api.http_get_json(path)
+    if not isinstance(data, list) or (not allow_empty and not data):
+        raise ValueError(f"{path} 返回空列表或数据格式异常")
+    return data
+
+
 def fetch_dictionaries():
-    series = api.http_get_json("/series/v2")
+    series = _fetch_list("/series/v2", allow_empty=True)
     _save("series/v2.json", series)
-    faction = api.http_get_json("/faction")
+    faction = _fetch_list("/faction", allow_empty=True)
     _save("faction.json", faction)
     print(f"系列 {len(series)}，阵营 {len(faction)}")
     return series, faction
@@ -141,25 +147,31 @@ def _stale_unit_ids(units_min: list) -> set:
     return stale
 
 
-def fetch_units(limit: int | None = None, refresh: bool = False, on_progress=None):
-    units_min = api.http_get_json("/unit/min", {"order_by": "rarity:desc"})
+def fetch_units(limit: int | None = None, refresh: bool = False, on_progress=None,
+                *, retry_ids: set[int] | None = None):
+    units_min = _fetch_list("/unit/min", {"order_by": "rarity:desc"})
     _save("unit/min.json", units_min)
     force_ids: set = set()
     if not refresh:
         force_ids = _stale_unit_ids(units_min)
         if force_ids:
             print(f"检测到 {len(force_ids)} 台机体属性/标签有变更，将在本次增量中一并刷新")
+        force_ids.update(retry_ids or ())
     ids = [u["id"] for u in units_min]
     print(f"机体列表 {len(ids)} 台")
     if limit:
         ids = ids[:limit]
     failed = _fetch_many("unit", ids, "/unit", refresh=refresh,
                          force_ids=force_ids, on_progress=on_progress)
+    if retry_ids is not None:
+        retry_ids.intersection_update(u["id"] for u in units_min)
+        retry_ids.difference_update(ids)
+        retry_ids.update(item_id for item_id, _ in failed)
     return failed
 
 
 def fetch_characters(on_progress=None):
-    chars = api.http_get_json("/character", {"order_by": "rarity:desc"})
+    chars = _fetch_list("/character", {"order_by": "rarity:desc"})
     _save("character.json", chars)
     print(f"驾驶员 {len(chars)} 人")
     if on_progress:
@@ -168,9 +180,9 @@ def fetch_characters(on_progress=None):
 
 
 def fetch_supporters(on_progress=None):
-    supporters = api.http_get_json("/supporter", {"order_by": "rarity:desc"})
+    supporters = _fetch_list("/supporter", {"order_by": "rarity:desc"})
     _save("supporter.json", supporters)
-    growth = api.http_get_json("/supporter/growth")
+    growth = _fetch_list("/supporter/growth")
     _save("supporter_growth.json", growth)
     print(f"支援角色 {len(supporters)} 个，成长记录 {len(growth)} 条")
     if on_progress:
@@ -212,15 +224,21 @@ def fetch_stages(limit: int | None = None, refresh: bool = False):
     return _fetch_many("stage", ids, "/stage", refresh=refresh)
 
 
-def write_manifest(failures: dict[str, list]) -> None:
-    config.META_DIR.mkdir(parents=True, exist_ok=True)
+def _pending_unit_ids() -> set[int]:
+    try:
+        previous = json.loads(config.MANIFEST_PATH.read_text(encoding="utf-8"))
+        if "retry_unit_ids" in previous:
+            return {int(item_id) for item_id in previous["retry_unit_ids"]}
+        return {int(item_id) for item_id, _ in previous.get("failures", {}).get("unit", [])}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return set()
+
+
+def write_manifest(failures: dict[str, list], *, retry_ids: set[int], error: str | None = None) -> None:
     counts = {}
     for kind in ("series", "faction", "unit", "event/story", "stage"):
         base = config.RAW_DIR / kind
-        if kind in ("series", "faction"):
-            counts[kind] = len(list(base.glob("*.json"))) if base.exists() else 0
-        else:
-            counts[kind] = len(list(base.glob("*.json"))) if base.exists() else 0
+        counts[kind] = sum(1 for _ in base.glob("*.json"))
     for rel in ("character.json", "supporter.json", "supporter_growth.json",
                 "event/story.json", "event/tower.json", "unit/min.json",
                 "series/v2.json", "faction.json"):
@@ -231,7 +249,10 @@ def write_manifest(failures: dict[str, list]) -> None:
         "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "counts": counts,
         "failures": {k: v for k, v in failures.items() if v},
+        "retry_unit_ids": sorted(retry_ids),
     }
+    if error:
+        manifest["error"] = error
     api.atomic_write_json(config.MANIFEST_PATH, manifest)
 
 
@@ -244,6 +265,7 @@ def fetch_all(limit: int | None = None, refresh: bool = False,
     on_progress(phase_label, done, total) 用于上报进度；done/total 为当前类别累计完成数。
     """
     failures: dict[str, list] = {}
+    retry_ids = _pending_unit_ids()
     # 类别标签映射（kind -> 中文），供进度上报展示
     label_of = {
         "series": "系列与阵营", "faction": "系列与阵营",
@@ -264,18 +286,17 @@ def fetch_all(limit: int | None = None, refresh: bool = False,
             on_progress("系列与阵营", 1, 1)
 
         print("== 2/4 机体 ==")
-        failures["unit"] = fetch_units(limit, refresh=refresh, on_progress=prog)
+        failures["unit"] = fetch_units(limit, refresh=refresh, on_progress=prog, retry_ids=retry_ids)
 
         print("== 3/4 驾驶员 ==")
         fetch_characters(on_progress=prog)
 
         print("== 4/4 支援角色 ==")
         fetch_supporters(on_progress=prog)
-    except RateLimitAbort as exc:
-        print(f"!! {exc}")
-        write_manifest(failures)
-        return failures
-    write_manifest(failures)
+    except Exception as exc:
+        write_manifest(failures, retry_ids=retry_ids, error=str(exc))
+        raise
+    write_manifest(failures, retry_ids=retry_ids)
     total_fail = sum(len(v) for v in failures.values())
     mode = "全量刷新" if refresh else "增量（跳过已有）"
     print(f"抓取完成（{mode}，已跳过关卡敌人与事件），共 {total_fail} 个失败项")

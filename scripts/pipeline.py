@@ -11,7 +11,9 @@ from src import config  # noqa: E402
 from src.cloud import restore_local_db_from_cloud  # noqa: E402
 from src.db import build_db  # noqa: E402
 from src.fetch import fetch_all  # noqa: E402
-from src.maintain import backup_db, run_update  # noqa: E402
+from src.maintain import (  # noqa: E402
+    UPDATE_FAILED, UPDATE_PARTIAL, UpdateInProgress, backup_db, run_update, update_lock,
+)
 from src.verify import manifest_summary, verify  # noqa: E402
 from src.webapp import run_server  # noqa: E402
 
@@ -30,7 +32,7 @@ def main() -> int:
         "--limit",
         type=int,
         default=None,
-        help="冒烟测试：机体详情与关卡详情最多抓 N 条",
+        help="冒烟测试：机体详情最多抓 N 条",
     )
     parser.add_argument(
         "--refresh",
@@ -50,16 +52,29 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if args.step in ("fetch", "all"):
-        fetch_all(limit=args.limit, refresh=args.refresh)
-    if args.step in ("build", "all"):
-        build_db()
-    if args.step in ("verify", "all"):
+    if args.step == "fetch":
+        try:
+            with update_lock():
+                failures = fetch_all(limit=args.limit, refresh=args.refresh)
+        except Exception as exc:
+            print(f"抓取失败：{exc}", file=sys.stderr)
+            return UPDATE_FAILED
+        return UPDATE_PARTIAL if any(failures.values()) or args.limit else 0
+    if args.step in ("build", "update", "all"):
+        try:
+            if args.step == "build":
+                with update_lock():
+                    build_db()
+                return 0
+            full = args.full if args.step == "update" else args.refresh
+            return run_update(full=full, limit=args.limit)
+        except UpdateInProgress as exc:
+            print(str(exc), file=sys.stderr)
+            return UPDATE_FAILED
+    if args.step == "verify":
         verify()
     if args.step == "manifest":
         manifest_summary()
-    if args.step == "update":
-        return run_update(full=args.full, limit=args.limit)
     if args.step == "backup":
         backup_db()
         return 0

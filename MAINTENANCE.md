@@ -18,15 +18,17 @@ npm 别名：`npm run update` / `npm run update:full` / `npm run backup`。
 ## update 命令做了什么
 
 ```
-快照当前库 -> data/backup/gundam_YYYYmmdd_HHMMSS.db（滚动保留最近 3 份）
-  -> fetch（增量：已存在的详情跳过，但属性/标签有变的机体自动重抓；--full 则全部重抓）
+fetch（增量：跳过未变化的详情；--full 重新抓取全部详情）
+  -> 快照当前库（滚动保留最近 3 份）
   -> build（INSERT OR REPLACE，手工编辑 unit_edit_log 不受影响）
-  -> verify（数量与抽样校验）
+  -> verify（SQLite 完整性、核心表非空、数量与抽样报告）
   -> 变更报告（各表行数增减 / 新增机体名单 / 机体·驾驶员数值变更条目）
 ```
 
-- **build 阶段抛异常会自动用快照回滚**，旧库不会丢。
-- fetch 触发站点限流（403/429）会自动终止保护 IP，已完成部分保留，下次运行自动续传。
+- **完整更新（退出码 `0`）**：抓取、构建和校验均成功，更新数据库里的「上次完整更新」时间。
+- **部分更新（退出码 `2`）**：个别详情抓取失败或使用了 `--limit`，校验通过后入库可用数据，保留上次完整更新时间。失败条目与原因见概览和 `data/meta/manifest.json`，下次增量也会重试失败的机体详情。
+- **更新失败（退出码 `1`）**：限流或核心请求失败时停止入库。构建或校验失败时从快照恢复。已抓到的原始文件保留，增量更新可在恢复后续传。
+- 概览的「最近尝试」读取 `data/meta/update_status.json`。「上次完整更新」随数据库保存，旧库首次完整更新前显示「暂无记录」。
 - 抓取节流配置在 `src/config.py`（当前约 0.5 请求/秒 + 批次间 120s 暂停，
   全量重抓 1800+ 详情约需 1~2 小时，属正常）。
 
@@ -83,7 +85,7 @@ python -m unittest discover -s tests -t .
 - 日志：服务器 `/www/wwwroot/gget/logs/update.log`
 - 手动触发一次：
   `pm2 start /www/wwwroot/gget/deploy/update_cron.sh --name gget-update --no-autorestart --interpreter bash`
-- 失败处理：update 内置快照与回滚，失败时保留旧库；快照在 `/www/wwwroot/gget/data/backup/`
+- 定时任务在完整或部分入库后重启服务，并按 `0` / `2` 退出。更新失败时跳过重启；快照在 `/www/wwwroot/gget/data/backup/`。
 - **线上是只读的**（nginx 只放行 GET/HEAD），要改数据只能在本地改完重新部署
 - 改了代码/前端必须重新部署才生效：`SERVER=root@47.115.130.170 bash deploy/deploy.sh`
 - 不要把 `webapp.py` 的写接口开放到公网：它们没有鉴权

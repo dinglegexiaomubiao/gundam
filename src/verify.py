@@ -84,4 +84,6 @@ def manifest_summary() -> None:
         m = json.load(fh)
     print("抓取时间:", m.get("fetched_at"))
     print("语言:", m.get("lang"))
+    if m.get("error"):
+        print("抓取中止原因:", m["error"])
     print("失败项:", m.get("failures"))

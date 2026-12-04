@@ -13,10 +13,12 @@ build 阶段抛异常时自动用快照回滚。
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
+from contextlib import closing, contextmanager
 
-from . import config
+from . import api, config
 from . import dbutil
 from .db import build_db
 from .fetch import fetch_all
@@ -25,6 +27,13 @@ from .verify import verify
 
 BACKUP_DIR = config.DATA_DIR / "backup"
 KEEP_BACKUPS = 3  # 本地滚动保留份数
+UPDATE_COMPLETE = 0
+UPDATE_FAILED = 1
+UPDATE_PARTIAL = 2
+
+
+class UpdateInProgress(RuntimeError):
+    """已有进程正在写入抓取文件或更新数据库。"""
 
 # 参与对比的表（与 verify.py 保持一致）
 DIFF_TABLES = [
@@ -42,7 +51,7 @@ def backup_db() -> "str | None":
         print("本地无数据库，跳过快照。")
         return None
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d_%H%M%S")
+    stamp = time.strftime("%Y%m%d_%H%M%S") + f"_{time.time_ns() % 1_000_000_000:09d}"
     dest = BACKUP_DIR / f"gundam_{stamp}.db"
     # 用在线备份 API：快照一定包含已提交但尚未 checkpoint 的 WAL 内容，
     # 直接 copy2 主库会漏掉这部分（回滚时表现为「丢最近的编辑」）。
@@ -141,28 +150,117 @@ def diff_report(old_db: "str | None", new_db=None) -> None:
         print("本次更新无数据变化。")
 
 
-def run_update(full: bool = False, limit: int | None = None) -> int:
-    """一键更新：快照 -> fetch -> build -> verify -> 报告；build 失败回滚。"""
-    snapshot = backup_db()
-    print(f"\n>>>> 抓取（{'全量刷新' if full else '增量'}）开始 {time.strftime('%F %T')}")
-    failures = fetch_all(limit=limit, refresh=full)
-    total_fail = sum(len(v) for v in failures.values())
-    if total_fail:
-        print(f"!! 有 {total_fail} 个条目抓取失败，详见 data/meta/manifest.json；"
-              f"build 仍会基于现有数据继续。")
-
-    print(f"\n>>>> 构建数据库 {time.strftime('%F %T')}")
+def read_update_status() -> dict:
     try:
-        build_db()
-    except Exception as exc:
-        print(f"!! 构建失败：{exc}")
-        if snapshot:
-            rollback(snapshot)
-        return 1
+        status = json.loads((config.META_DIR / "update_status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return status if isinstance(status, dict) else {}
 
-    print(f"\n>>>> 校验 {time.strftime('%F %T')}")
-    verify()
-    diff_report(snapshot)
-    print(f"\n更新完成 {time.strftime('%F %T')}。"
-          f"如需云端同步，请在 Web 概览页操作或运行 migrate_cloud.py。")
-    return 0
+
+def _validate_updated_db() -> None:
+    with closing(dbutil.connect_ro(config.DB_PATH)) as conn:
+        result = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+        if result != "ok":
+            raise ValueError(f"SQLite 完整性检查失败：{result}")
+        for table, label in (("unit", "机体"), ("character", "驾驶员"), ("supporter", "支援角色")):
+            if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is None:
+                raise ValueError(f"更新后的{label}数据为空")
+
+
+@contextmanager
+def update_lock():
+    """跨进程串行更新。SQLite 在退出或崩溃时释放锁。"""
+    config.META_DIR.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(config.META_DIR / "update.lock", timeout=0)) as conn:
+        try:
+            conn.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc):
+                raise
+            raise UpdateInProgress("另一次资料更新正在进行，请稍后重试。") from exc
+        yield
+
+
+def run_update(full: bool = False, limit: int | None = None, *,
+               on_progress=None, prepare_build=None, report: bool = True) -> int:
+    """完整更新返回 0，部分入库返回 2，失败返回 1。构建或校验失败时恢复旧库。"""
+    with update_lock():
+        return _run_update(full, limit, on_progress, prepare_build, report)
+
+
+def _run_update(full, limit, on_progress, prepare_build, report) -> int:
+    snapshot = None
+    build_started = False
+    stage = "抓取"
+    attempted_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    status = {"attempted_at": attempted_at, "mode": "full" if full else "incremental",
+              "failure_count": 0, "failures": []}
+    try:
+        print(f"\n>>>> 抓取（{'全量刷新' if full else '增量'}）开始 {attempted_at}")
+        failures = fetch_all(limit=limit, refresh=full, on_progress=on_progress)
+        status["failure_count"] = sum(len(items) for items in failures.values())
+        for kind, items in failures.items():
+            for item_id, reason in items[:max(0, 5 - len(status["failures"]))]:
+                status["failures"].append(f"{kind}/{item_id}：{reason}")
+
+        stage = "备份及构建"
+        snapshot = backup_db()
+        restore_edits = prepare_build() if prepare_build else None
+        print(f"\n>>>> 构建数据库 {time.strftime('%F %T')}")
+        build_started = True
+        build_db(on_progress=on_progress)
+        if restore_edits:
+            restore_edits()
+
+        stage = "校验"
+        print(f"\n>>>> 校验 {time.strftime('%F %T')}")
+        _validate_updated_db()
+        if report:
+            verify()
+
+        status["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        if status["failure_count"] or limit:
+            status["state"] = "partial"
+            status["message"] = (
+                f"{status['failure_count']} 个条目抓取失败，已入库可用数据。"
+                if status["failure_count"] else f"本次限制抓取 {limit} 条机体详情，已入库可用数据。"
+            )
+        else:
+            status.update(state="complete", message="完整更新成功。")
+            with closing(dbutil.connect_rw(config.DB_PATH)) as conn, conn:
+                conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                             ("last_complete_update_at", status["finished_at"]))
+        stage = "记录更新结果"
+        api.atomic_write_json(config.META_DIR / "update_status.json", status)
+    except Exception as exc:
+        message = f"{stage}失败：{exc}"
+        if build_started:
+            try:
+                if snapshot:
+                    rollback(snapshot)
+                else:
+                    dbutil.checkpoint_and_clear(config.DB_PATH)
+                    config.DB_PATH.unlink(missing_ok=True)
+            except OSError as rollback_error:
+                message += f"；恢复旧库失败：{rollback_error}"
+        status.update(state="failed", message=message,
+                      finished_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+        print(f"!! {message}")
+        try:
+            api.atomic_write_json(config.META_DIR / "update_status.json", status)
+        except OSError as status_error:
+            print(f"!! 无法保存更新状态：{status_error}")
+        return UPDATE_FAILED
+
+    if report:
+        try:
+            diff_report(snapshot)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"!! 生成变更报告失败：{exc}")
+    print(status["message"])
+    for failure in status["failures"]:
+        print(f"  {failure}")
+    if status["failure_count"]:
+        print("完整失败清单见 data/meta/manifest.json。")
+    return UPDATE_PARTIAL if status["state"] == "partial" else UPDATE_COMPLETE
