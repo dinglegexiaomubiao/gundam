@@ -139,6 +139,11 @@
 - 方案对比差值一定取 `item.result.first`（不是 `item.first`），否则静默变 `+NaN`；差值显式拼 `+/-`，不要依赖 `Intl.signDisplay`。
 - 测试：`tests/js/damage_scenarios_smoke.js`、`tests/test_damage.py::TestDamageSimSteps`。
 
+## Git 远端约定
+- origin 已改为 `git@github.com:dinglegexiaomubiao/gundam.git`（SSH）。`~/.ssh/config` 把 github.com 走 `ssh.github.com:443`，用 `id_ed25519_github`。
+- 原因：本机 HTTPS 代理到 github.com 经常 502 / Empty reply；SSH 443 稳定可用。以后 push/fetch 直接用 origin 即可，不要切回 HTTPS。
+- 生产部署仍走 `SERVER=root@47.115.130.170 bash deploy/deploy.sh`，不用 WorkBuddy sites。
+
 ## tdrive 上传经验（长期有效）
 - COS 临时密钥易失效（InvalidAccessKeyId），必须单文件串行：file_upload → 立即 curl -T → complete；不要批量申请
 - file_upload 有 5 秒限流；curl 必须用 -T（流式），严禁 --data-binary 不带 @
