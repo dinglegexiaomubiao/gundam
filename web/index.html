@@ -274,6 +274,12 @@
     </section>
 
     <section id="tab-damage" class="tab" role="tabpanel" aria-label="伤害计算" data-page-node-id="xljrHqsFoYfF2hQLq3YAjC">
+      <div class="toolbar dmg-mode-bar" data-page-node-id="dmgModeBar">
+        <span class="muted">参数视图</span>
+        <button type="button" id="dmg-mode-simple" aria-pressed="false">简洁</button>
+        <button type="button" id="dmg-mode-full" class="primary" aria-pressed="true">完整</button>
+        <span class="muted">简洁模式仅保留核心数值与武器，完整模式显示支援/零件/能力与修正项</span>
+      </div>
       <div class="calc-wrap" data-page-node-id="9T24BbGl1fytl4sEfi58Z9">
         <div class="calc-side" data-page-node-id="0Ou4K00pAmtDftplh5QJ8c">
           <h3 class="side-title" data-page-node-id="Yg2GmcBFCB0VLr8bOWTPN6">攻击方 <button type="button" class="reset-btn small" id="reset-atk" data-page-node-id="kj7M8F1Hy4PrUhpjrzebyf">重置</button></h3>
@@ -794,8 +800,10 @@
         <label class="form-toggle picker-filter picker-unit-only hidden" title="按 SSP 形态数值显示与排序（与 SP 同勾时以 SSP 为准）"><input type="checkbox" id="picker-form-ssp">SSP</label>
         <label class="form-toggle picker-filter picker-unit-only hidden" title="计入该机体全部条件加成后的数值"><input type="checkbox" id="picker-full-cond">完全达成条件</label>
         <label class="form-toggle picker-filter picker-pilot-only hidden" title="按 SP 形态数值显示与排序；UR 无 SP"><input type="checkbox" id="picker-pilot-sp">SP</label>
+        <button id="picker-apply-sup-tags" class="hidden" title="套用本队支援角色的词条标签（不清除其他已保存条件）">套用支援词条</button>
         <button id="picker-search" data-page-node-id="Q87gC2OLeghdbNSdi53fjf">查询</button>
-        <button id="picker-reset" class="reset-btn" title="重置筛选" data-page-node-id="tkJ7eWsEQBLVPuhkb1yvNL">重置</button>
+        <button id="picker-reset" class="reset-btn" title="重置筛选并清除该类型的记忆" data-page-node-id="tkJ7eWsEQBLVPuhkb1yvNL">重置</button>
+        <span id="picker-mem-hint" class="picker-mem-hint hidden">已沿用上次筛选 <button id="picker-mem-clear" type="button" title="清除已保存的筛选条件">×</button></span>
       </div>
       <div id="picker-list" class="list picker-list" data-page-node-id="eQwnGKteY7GMqJfvFjuB8S"></div>
       <div id="picker-pager" class="pager" data-page-node-id="lVmSMAVnUmyOEUo4GY9AD6"></div>

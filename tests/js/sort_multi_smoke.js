@@ -119,6 +119,9 @@ const sandbox = {
     });
   },
   alert() {}, confirm: () => true,
+  publicSite: false,
+  shelf: [],
+  starRows: () => {},
   location: { href: 'http://127.0.0.1:8777/', hash: '', search: '' },
   navigator: { userAgent: 'node' },
   matchMedia: () => ({ matches: false, addEventListener() {} }),

@@ -59,6 +59,9 @@ const sandbox = {
         : { ok: true, teams: [], total: 0, items: [] }) });
   },
   alert() {}, confirm: () => true,
+  publicSite: false,
+  shelf: [],
+  starRows: () => {},
   location: { href: 'http://x/', hash: '', search: '' },
   navigator: { userAgent: 'node' },
   matchMedia: () => ({ matches: false, addEventListener() {} }),

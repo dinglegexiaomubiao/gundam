@@ -11,6 +11,7 @@
   - 类型（role 1/2/3 = 攻击/耐久/支援）色彩身份：`--type-atk` 红 / `--type-tank` 蓝 / `--type-sup` 绿，卡片=左侧色条+顶部色晕+类型胶囊
   - **删除队伍必须调 `POST /api/team/delete`（body `{team_id}`，不是 `{id}`）**：`saveTeamState()` 只是 upsert，不会删后端行；只改内存+localStorage 会让队伍刷新后被 `/api/team/list` 复原
   - `fetchTeamFromServer` 以服务端为准（含空数组）；「首次迁移」由一次性标记 `gundam.teams.migrated.v1` 守卫（否则删光队伍会被误判为迁移而写回）
+  - **选择器筛选记忆（2026-12-16 起）**：通用选择器按 kind（`unit`/`pilot`/`supporter`）记住筛选到 `localStorage` 的 `gundam.picker.filters.v1`，跨刷新保留、各页面按类型共用；`exclude`/`onPick`/`validate` 等临时项不落盘。组队页支援词条只在无记忆时自动套用，有记忆时用「套用支援词条」按钮手动套用。回归：`tests/js/picker_filter_memory_smoke.js`
 - **数据库读写约定（2026-09-21 起，务必遵守）**：
   - 所有连库必须走 `src/dbutil.py`：只读 `connect_ro()`（`file:...?mode=ro` + busy_timeout）、读写 `connect_rw()`（WAL + foreign_keys）；webapp 内用 `_ro()`/`_rw()` 上下文管理器（自动 close）。**不要再写裸 `sqlite3.connect`**
   - **换库/覆盖主库文件**（导入、云端恢复、rollback）必须用 `dbutil.swap_db_file()`：先 checkpoint 再清 `-wal`/`-shm` 再 replace；裸 `os.replace` 在 Windows 下会因占用报 `WinError 5`（同进程其它线程持有连接也会失败）
@@ -129,6 +130,14 @@
   `defense_detail` 单独成句（`防御型对 物理 有减伤，未覆盖 特殊`）。
   支援覆盖度定 `level`，防御覆盖度**不混算**，只放 `defense_detail`。
 - 伤害类型展示名统一用 `labels.DAMAGE_TYPE_NAMES`（1=**物理**/2=光束/3=特殊）
+
+## 伤害计算交互约定
+- 公式源 `src/damage.py` 不动，优化只做交互层；参考口径是 ggendb `/cal` 的引导/门控 + soshage `/formula` 的多配置并列/完整简洁切换。
+- 方案存储：`localStorage['gundam.damage.scenarios.v1'] = {items:[{id,name,snap,result}], baseId, activeId}`，跨刷新保留；快照只存纯数据，不存 DOM/回调。
+- 视图模式：`localStorage['gundam.damage.mode.v1'] = 'full'|'simple'`；简洁模式只隐藏 `.dmg-adv` UI，**不改请求参数与公式**。
+- `/api/damage-sim` 返回首击 `steps`（`calculate_damage` 的完整中间值），错误路径也要有 `steps: []`；前端末行 `final_damage` 必须等于首击伤害。
+- 方案对比差值一定取 `item.result.first`（不是 `item.first`），否则静默变 `+NaN`；差值显式拼 `+/-`，不要依赖 `Intl.signDisplay`。
+- 测试：`tests/js/damage_scenarios_smoke.js`、`tests/test_damage.py::TestDamageSimSteps`。
 
 ## tdrive 上传经验（长期有效）
 - COS 临时密钥易失效（InvalidAccessKeyId），必须单文件串行：file_upload → 立即 curl -T → complete；不要批量申请

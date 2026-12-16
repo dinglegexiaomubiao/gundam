@@ -3258,6 +3258,36 @@ async function openStage(id) {
 }
 
 /* ---------- 伤害计算 ---------- */
+// 简洁模式：给次要区块打标，由 CSS 按 .calc-compact 隐藏
+function initDamageViewMode() {
+  const wrap = $("#dmgModeBar");
+  if (!wrap) return;
+  const advSelectors = [
+    "#pick-atk-uskill", "#pick-atk-skill", "#pick-atk-support",
+    "#pick-def-uskill", "#pick-def-skill", "#pick-def-support",
+    "#atk-support-info", "#def-support-info",
+  ];
+  advSelectors.forEach((s) => $(s) && $(s).classList.add("dmg-adv"));
+  document.querySelectorAll("#tab-damage .panel-row, #tab-damage .ability-list, #tab-damage .ab-head, #tab-damage .tagbar, #tab-damage .mods-grid").forEach((el) => {
+    el.classList.add("dmg-adv");
+    if (el.previousElementSibling && el.previousElementSibling.tagName === "H3") {
+      el.previousElementSibling.classList.add("dmg-adv");
+    }
+  });
+  const apply = (mode) => {
+    $("#tab-damage").classList.toggle("calc-compact", mode === "simple");
+    const s = $("#dmg-mode-simple"), f = $("#dmg-mode-full");
+    if (s) { s.setAttribute("aria-pressed", mode === "simple" ? "true" : "false"); s.classList.toggle("primary", mode === "simple"); }
+    if (f) { f.setAttribute("aria-pressed", mode === "full" ? "true" : "false"); f.classList.toggle("primary", mode === "full"); }
+    try { localStorage.setItem(DMG_MODE_KEY, mode); } catch (_) {}
+  };
+  let saved = "full";
+  try { saved = localStorage.getItem(DMG_MODE_KEY) || "full"; } catch (_) {}
+  apply(saved === "simple" ? "simple" : "full");
+  $("#dmg-mode-simple").addEventListener("click", () => apply("simple"));
+  $("#dmg-mode-full").addEventListener("click", () => apply("full"));
+}
+
 const calcSel = {
   atkUnit: null, atkPilot: null, defUnit: null, defPilot: null,
   atkSkills: [], defSkills: [], atkUSkills: [], defUSkills: [],
@@ -3266,7 +3296,160 @@ const calcSel = {
   abInit: { atkU: false, atkP: false, defU: false, defP: false },
 };
 const calcSeq = { n: 0 };
+
+/* ---------- 伤害计算：多方案对比 / 视图模式 ---------- */
+const DMG_SC_KEY = "gundam.damage.scenarios.v1";
+const DMG_MODE_KEY = "gundam.damage.mode.v1";
+// 方案快照只存表单输入值 + 选择对象（纯数据），可 JSON 往返；不存 DOM 引用
+const DMG_FIELDS = [
+  "d-aua", "d-aca", "d-dud", "d-dhp", "d-dcd", "d-wp", "d-terrain",
+  "d-vigor-atk", "d-vigor-def", "d-buff", "d-debuff", "d-crit", "d-defend-state",
+  "atk-support", "atk-support-star", "atk-fixed", "atk-support-hp",
+  "atk-op-hp", "atk-op-hp-mode", "atk-op-atk", "atk-op-atk-mode", "atk-op-def", "atk-op-def-mode",
+  "def-support", "def-support-star", "def-support-atk", "def-support-hp",
+  "def-op-hp", "def-op-hp-mode", "def-op-atk", "def-op-atk-mode", "def-op-def", "def-op-def-mode",
+  "atk-unit-star", "def-unit-star",
+];
+const DMG_SEL_FIELDS = ["atkUnit", "atkPilot", "defUnit", "defPilot", "atkWeapon",
+  "atkSupport", "defSupport", "atkSkills", "defSkills", "atkUSkills", "defUSkills",
+  "atkUOn", "atkPOn", "defUOn", "defPOn"];
+
+function loadDmgScenarios() {
+  try {
+    const raw = localStorage.getItem(DMG_SC_KEY);
+    const obj = raw ? JSON.parse(raw) : null;
+    return obj && Array.isArray(obj.items) ? obj : { items: [], baseId: "", activeId: "" };
+  } catch (_) { return { items: [], baseId: "", activeId: "" }; }
+}
+function saveDmgScenarios(s) {
+  try { localStorage.setItem(DMG_SC_KEY, JSON.stringify(s)); } catch (_) {}
+}
+function snapshotDmgForm() {
+  const form = {};
+  DMG_FIELDS.forEach((id) => {
+    const el = $("#" + id);
+    if (!el) return;
+    form[id] = el.type === "checkbox" ? !!el.checked : el.value;
+  });
+  const sel = {};
+  DMG_SEL_FIELDS.forEach((k) => {
+    const v = calcSel[k];
+    sel[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
+  });
+  return { form, sel, abilities: calcSel.lastAbilities || null };
+}
+function restoreDmgForm(snap) {
+  if (!snap) return;
+  Object.keys(snap.form || {}).forEach((id) => {
+    const el = $("#" + id);
+    if (!el) return;
+    if (el.type === "checkbox") el.checked = !!snap.form[id];
+    else el.value = snap.form[id];
+  });
+  DMG_SEL_FIELDS.forEach((k) => {
+    if (snap.sel && k in snap.sel) {
+      const v = snap.sel[k];
+      calcSel[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
+    }
+  });
+  if (snap.abilities) {
+    calcSel.lastAbilities = snap.abilities;
+    renderAbilityLists(snap.abilities);
+  }
+  // 回填机体/驾驶员/武器等展示区
+  ["atk", "def"].forEach((side) => {
+    const u = side === "atk" ? calcSel.atkUnit : calcSel.defUnit;
+    const p = side === "atk" ? calcSel.atkPilot : calcSel.defPilot;
+    const ue = $("#" + side + "-unit-info");
+    const pe = $("#" + side + "-pilot-info");
+    if (ue) ue.innerHTML = u ? pickInfoText(u) : "";
+    if (pe) pe.innerHTML = p ? pickInfoText(p) : "";
+    const se = $("#" + side + "-unit-star");
+    if (se) se.classList.toggle("hidden", !u);
+  });
+  if (calcSel.atkWeapon) {
+    const w = calcSel.atkWeapon;
+    if ($("#d-weapon-name")) $("#d-weapon-name").textContent = w.name || "—";
+    if ($("#d-wp")) $("#d-wp").value = w.power ?? w.weapon_power ?? $("#d-wp").value;
+  }
+  autoCalcBonuses();
+}
+const DMG_STEP_LABELS = {
+  character_stat_ratio: "驾驶员数值比", unit_stat_ratio: "机体数值比",
+  character_sigmoid: "驾驶员 S 曲线", unit_sigmoid: "机体 S 曲线",
+  base_damage: "基础伤害", attacker_combined_stat: "攻击方综合值",
+  target_combined_stat: "目标综合值", damage_correction: "伤害修正量",
+  battle_damage: "战斗伤害", total_damage_multiplier_percent: "总增伤倍率 %",
+  scaled_damage: "增伤部分", combined_damage: "合计伤害",
+  critical_correction_percent: "暴击修正 %", final_damage: "最终伤害",
+};
+
 const pickerState = { kind: "", side: "", q: "", source: "library", rarity: "", type: "", series: "", tags: "", tag_mode: "any", acq: "", wfx: "", wfx_mode: "any", skills: "", skill_mode: "any", support: "", affectedTags: "", match: "and", cond: null, form: "", fullCond: false, sorts: [{ k: "rarity", o: "desc" }], page: 0, size: 20, onPick: null, exclude: "", validate: null };
+
+/* ---------- 选择器筛选记忆：按类型共用、跨刷新保留 ---------- */
+const PICKER_MEM_KEY = "gundam.picker.filters.v1";
+const PICKER_MEM_KINDS = { unit: 1, pilot: 1, supporter: 1 };
+const PICKER_MEM_FIELDS = ["q", "source", "rarity", "type", "series", "tags", "tag_mode",
+  "acq", "wfx", "wfx_mode", "skills", "skill_mode", "support", "affectedTags",
+  "match", "cond", "form", "fullCond", "sorts"];
+
+function loadPickerFilterMemory() {
+  try {
+    const raw = localStorage.getItem(PICKER_MEM_KEY);
+    const obj = raw ? JSON.parse(raw) : null;
+    return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {};
+  } catch (_) { return {}; }
+}
+
+function pickerMemClone(v) {
+  return v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
+}
+
+function savePickerFilterMemory(kind) {
+  if (!PICKER_MEM_KINDS[kind]) return;
+  const mem = loadPickerFilterMemory();
+  const snap = {};
+  PICKER_MEM_FIELDS.forEach((k) => { snap[k] = pickerMemClone(pickerState[k]); });
+  mem[kind] = snap;
+  try { localStorage.setItem(PICKER_MEM_KEY, JSON.stringify(mem)); } catch (_) {}
+}
+
+function clearPickerFilterMemory(kind) {
+  if (!kind) return;
+  const mem = loadPickerFilterMemory();
+  delete mem[kind];
+  try { localStorage.setItem(PICKER_MEM_KEY, JSON.stringify(mem)); } catch (_) {}
+}
+
+// 把 pickerState 统一同步回所有筛选控件（恢复记忆 / 重置共用，避免两处漂移）
+function applyPickerStateToForm() {
+  const s = pickerState;
+  $("#picker-source").value = s.source || "library";
+  $("#picker-q").value = s.q || "";
+  $("#picker-rarity").value = s.rarity || "";
+  $("#picker-type").value = s.type || "";
+  $("#picker-tag-mode").value = s.tag_mode || "any";
+  $("#picker-acq").value = s.acq || "";
+  $("#picker-support").value = s.support || "";
+  $("#picker-match").value = s.match || "and";
+  $("#picker-form-sp").checked = s.form === "sp";
+  $("#picker-form-ssp").checked = s.form === "ssp";
+  $("#picker-full-cond").checked = !!s.fullCond;
+  $("#picker-pilot-sp").checked = s.form === "sp";
+  renderPickerCondBar();
+  syncCombobox("#picker-series-box");
+  syncCombobox("#picker-tag-box");
+  syncCombobox("#picker-wfx-box");
+  syncCombobox("#picker-skill-box");
+}
+
+function updatePickerMemoryHint() {
+  const hint = $("#picker-mem-hint");
+  if (hint) hint.classList.toggle("hidden", !pickerState._fromMemory);
+  const sup = $("#picker-apply-sup-tags");
+  if (sup) sup.classList.toggle("hidden",
+    !(pickerState.kind === "unit" && (pickerState._supTags || []).length));
+}
 
 async function initPickerTagBox(kind) {
   if (kind !== "unit" && kind !== "pilot" && kind !== "supporter") return;
@@ -3306,6 +3489,7 @@ function togglePickerFilters() {
 
 async function openPicker(kind, onPick, side, weaponUnit, opts) {
   opts = opts || {};
+  // 先重置为默认值（含 onPick/exclude/validate 等临时项，绝不写进记忆）
   Object.assign(pickerState, {
     kind, side: side || "", q: "", source: "library",
     rarity: "", type: "", series: "", tags: "",
@@ -3318,14 +3502,22 @@ async function openPicker(kind, onPick, side, weaponUnit, opts) {
     exclude: opts.exclude && opts.exclude.length ? opts.exclude.join(",") : "",
     // validate: (item) => boolean，返回 false 时拒绝该次选择（保留弹窗）
     validate: opts.validate || null,
+    _supTags: (opts.defaultTags || []).slice(),
+    _fromMemory: false,
   });
-  // 组队页：已选支援角色时，默认按该支援角色的词条（标签）过滤机体
-  if (kind === "unit" && opts.defaultTags && opts.defaultTags.length) {
+  // 有记忆则恢复；无记忆时才套用组队页支援角色的词条（避免覆盖用户上次的条件）
+  const saved = PICKER_MEM_KINDS[kind] ? loadPickerFilterMemory()[kind] : null;
+  if (saved && typeof saved === "object") {
+    PICKER_MEM_FIELDS.forEach((k) => {
+      if (saved[k] !== undefined) pickerState[k] = pickerMemClone(saved[k]);
+    });
+    pickerState._fromMemory = true;
+  } else if (kind === "unit" && opts.defaultTags && opts.defaultTags.length) {
     pickerState.tags = opts.defaultTags.join(",");
     pickerState.tag_mode = opts.tag_mode || "any";
   }
-  // 可传入词条对象（cond 分支数组），与机体页的词条对象筛选一致
-  if (kind === "unit" && opts.cond) pickerState.cond = opts.cond;
+  // 可传入词条对象（cond 分支数组），与机体页的词条对象筛选一致（调用方显式传入优先）
+  if (kind === "unit" && opts.cond) pickerState.cond = pickerMemClone(opts.cond);
   $("#picker-title").textContent =
     kind === "unit" ? "选择机体" : kind === "pilot" ? "选择驾驶员"
     : kind === "weapon" ? "选择武器"
@@ -3335,26 +3527,11 @@ async function openPicker(kind, onPick, side, weaponUnit, opts) {
     : kind === "charability" ? "选择角色能力" : "选择技能";
   $("#picker-source").style.display =
     (kind === "weapon" || kind === "uskill" || kind === "supporter" || kind === "skill" || kind === "unitability" || kind === "charability") ? "none" : "";
-  $("#picker-source").value = "library";
-  $("#picker-q").value = "";
-  $("#picker-rarity").value = "";
-  $("#picker-type").value = "";
-  $("#picker-tag-mode").value = pickerState.tag_mode;
-  $("#picker-acq").value = "";
-  $("#picker-support").value = "";
-  $("#picker-match").value = "and";
-  $("#picker-form-sp").checked = false;
-  $("#picker-form-ssp").checked = false;
-  $("#picker-full-cond").checked = false;
-  $("#picker-pilot-sp").checked = false;
-  renderPickerCondBar();
-  syncCombobox("#picker-series-box");
   $("#picker-modal").classList.remove("hidden");
   await initPickerTagBox(kind);
-  syncCombobox("#picker-tag-box");
-  syncCombobox("#picker-wfx-box");
-  syncCombobox("#picker-skill-box");
+  applyPickerStateToForm();
   togglePickerFilters();
+  updatePickerMemoryHint();
   loadPicker();
 }
 
@@ -4018,51 +4195,53 @@ $("#picker-search").addEventListener("click", () => {
   pickerState.acq = $("#picker-acq").value;
   pickerState.support = $("#picker-support").value;
   readPickerFormState();
+  savePickerFilterMemory(pickerState.kind);
   loadPicker(0);
 });
 // 形态开关即时生效
 ["#picker-form-sp", "#picker-form-ssp", "#picker-full-cond", "#picker-pilot-sp"].forEach((sel) => {
   const el = $(sel);
-  if (el) el.addEventListener("change", () => { readPickerFormState(); loadPicker(0); });
+  if (el) el.addEventListener("change", () => { readPickerFormState(); savePickerFilterMemory(pickerState.kind); loadPicker(0); });
 });
 $("#picker-reset").addEventListener("click", () => {
   Object.assign(pickerState, {
-    q: "", rarity: "", type: "", series: "", tags: "", tag_mode: "any",
-    acq: "", wfx: "", wfx_mode: "any", skills: "", skill_mode: "any", support: "",
+    q: "", source: "library", rarity: "", type: "", series: "", tags: "", tag_mode: "any",
+    acq: "", wfx: "", wfx_mode: "any", skills: "", skill_mode: "any", support: "", affectedTags: "",
     match: "and", cond: null, form: "", fullCond: false,
-    sorts: [{ k: "rarity", o: "desc" }], page: 0,
+    sorts: [{ k: "rarity", o: "desc" }], page: 0, _fromMemory: false,
   });
-  $("#picker-q").value = "";
-  $("#picker-rarity").value = "";
-  $("#picker-type").value = "";
-  $("#picker-tag-mode").value = "any";
-  $("#picker-acq").value = "";
-  $("#picker-support").value = "";
-  $("#picker-match").value = "and";
-  $("#picker-form-sp").checked = false;
-  $("#picker-form-ssp").checked = false;
-  $("#picker-full-cond").checked = false;
-  $("#picker-pilot-sp").checked = false;
-  renderPickerCondBar();
-  syncCombobox("#picker-series-box");
-  syncCombobox("#picker-tag-box");
-  syncCombobox("#picker-wfx-box");
-  syncCombobox("#picker-skill-box");
+  clearPickerFilterMemory(pickerState.kind);
+  applyPickerStateToForm();
+  togglePickerFilters();
+  updatePickerMemoryHint();
   loadPicker(0);
 });
 $("#picker-source").addEventListener("change", () => {
   pickerState.source = $("#picker-source").value;
   pickerState.page = 0;
+  savePickerFilterMemory(pickerState.kind);
   togglePickerFilters();
   loadPicker(0);
 });
+// 组队页：手动套用本队支援角色词条（不清空已记住的其他条件）
+$("#picker-apply-sup-tags").addEventListener("click", () => {
+  const tags = pickerState._supTags || [];
+  if (!tags.length) return;
+  pickerState.tags = tags.join(",");
+  pickerState.tag_mode = "any";
+  syncCombobox("#picker-tag-box");
+  savePickerFilterMemory(pickerState.kind);
+  loadPicker(0);
+});
+// 一键清除记忆并重置筛选
+$("#picker-mem-clear").addEventListener("click", () => $("#picker-reset").click());
 $("#picker-q").addEventListener("keydown", (e) => e.key === "Enter" && $("#picker-search").click());
 $("#picker-close").addEventListener("click", () => $("#picker-modal").classList.add("hidden"));
 $("#picker-modal").addEventListener("click", (e) => {
   if (e.target === $("#picker-modal")) $("#picker-modal").classList.add("hidden");
 });
 
-$("#d-calc").addEventListener("click", async () => {
+function damageQueryParams() {
   const ab = calcSel.lastAbilities || {};
   let defStackPct = 0, defStackMax = 0;
   let hpRecPct = 0, hpRecTh = 0;
@@ -4084,7 +4263,7 @@ $("#d-calc").addEventListener("click", async () => {
       }
     });
   });
-  const q = new URLSearchParams({
+  return new URLSearchParams({
     aua: $("#d-aua").value, aca: $("#d-aca").value,
     dud: $("#d-dud").value, dcd: $("#d-dcd").value, dhp: $("#d-dhp").value,
     wp: $("#d-wp").value, terrain: $("#d-terrain").value,
@@ -4094,29 +4273,90 @@ $("#d-calc").addEventListener("click", async () => {
     defend_state: $("#d-defend-state").value,
     def_stack_pct: defStackPct, def_stack_max: defStackMax,
     hp_recover_pct: hpRecPct, hp_recover_threshold: hpRecTh,
-    crit_damage_bonus: attackerCritDmg(calcSel.lastAbilities || {}),
+    crit_damage_bonus: attackerCritDmg(ab),
   });
-  const d = await api("/api/damage-sim?" + q);
-  if (d.error) {
-    $("#d-result-body").innerHTML = `<div class="empty">${esc(d.error)}</div>`;
-    return;
-  }
+}
+
+async function runDamageSim() {
+  const d = await api("/api/damage-sim?" + damageQueryParams());
+  if (d.error) return { error: d.error };
   const hits = d.hits || [];
   const first = hits[0];
   const totalDmg = hits.reduce((s, h) => s + h.damage, 0);
-  if(first) window.ggCurrent={first:first.damage,total:totalDmg};
-  const avgDmg = hits.length ? Math.round(totalDmg / hits.length) : 0;
+  return {
+    hits, total: totalDmg, first: first ? first.damage : 0,
+    remainHp: first ? first.hp : 0, count: hits.length,
+    steps: d.steps || [],
+  };
+}
+
+function damageCompareTable(items, baseId) {
+  if (!items.length) return "";
+  const base = items.find((x) => x.id === baseId);
+  // 方案的首击伤害保存在 result.first，旧写法读取 base.first 会得到 NaN。
+  const baseFirst = base && base.result && base.result.first != null ? Number(base.result.first) : null;
+  const cell = (v) => (v == null ? "—" : Number(v).toLocaleString("zh-CN"));
+  const diff = (v) => {
+    if (baseFirst == null || v == null || !Number.isFinite(baseFirst)) return "";
+    const cur = Number(v);
+    if (!Number.isFinite(cur)) return "";
+    const dv = cur - baseFirst;
+    if (dv === 0) return '<span class="dmg-diff">基准</span>';
+    // 显式拼接正负号，避免依赖 Intl.signDisplay 的实现差异。
+    const sign = dv > 0 ? "+" : "-";
+    return `<span class="dmg-diff ${dv > 0 ? "up" : "down"}">${sign}${Math.abs(dv).toLocaleString("zh-CN")}</span>`;
+  };
+  return `<div class="dmg-compare-wrap"><h3>方案对比 <span class="muted">（首击伤害为基准）</span></h3>
+    <table class="dmg-compare">
+      <tr><th>方案</th><th>首击伤害</th><th>对比基准</th><th>总伤害</th><th>攻击次数</th><th>剩余HP</th><th>操作</th></tr>
+      ${items.map((s) => `
+        <tr class="${s.id === baseId ? "base" : ""}">
+          <td><span class="dmg-badge">${esc(s.name)}</span>${s.id === baseId ? '<span class="dmg-base-tag">基准</span>' : ""}</td>
+          <td class="mono"><b>${cell(s.result && s.result.first)}</b></td>
+          <td class="mono">${diff(s.result && s.result.first)}</td>
+          <td class="mono">${cell(s.result && s.result.total)}</td>
+          <td class="mono">${s.result ? s.result.count : "—"}</td>
+          <td class="mono">${s.result ? cell(s.result.remainHp) : "—"}</td>
+          <td class="dmg-sc-ops">
+            <button class="cond-btn dmg-sc-load" data-id="${esc(s.id)}" title="载入该方案到表单">载入</button>
+            <button class="cond-btn dmg-sc-base" data-id="${esc(s.id)}" title="设为对比基准">设为基准</button>
+            <button class="cond-btn dmg-sc-del" data-id="${esc(s.id)}" title="删除该方案">×</button>
+          </td>
+        </tr>`).join("")}
+    </table></div>`;
+}
+
+function damageStepsTable(steps) {
+  if (!steps || !steps.length) return "";
+  const rows = steps.map(([k, v]) => {
+    const num = typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString("zh-CN") : v.toFixed(4)) : String(v);
+    return `<tr class="${k === "final_damage" ? "final" : ""}"><td>${esc(DMG_STEP_LABELS[k] || k)}</td><td class="mono">${num}</td></tr>`;
+  }).join("");
+  return `<details class="dmg-steps"><summary>伤害构成 · 公式分解（点击展开）</summary>
+    <table><tr><th>步骤</th><th>数值</th></tr>${rows}</table></details>`;
+}
+
+function renderDamageResult(res, steps) {
+  const hits = res.hits || [];
+  const first = hits[0];
+  const avgDmg = hits.length ? Math.round(res.total / hits.length) : 0;
   const finalDef = hits.length ? hits[hits.length - 1].defense : 0;
+  const sc = loadDmgScenarios();
   $("#d-result-body").innerHTML = hits.length ? `
-    <div class="gg-tools"><button class="cond-btn" id="gg-base">设为对照组</button><span id="gg-diff">${window.ggBase ? '较对照组 · 首击 '+(first.damage-window.ggBase.first).toLocaleString('zh-CN',{signDisplay:'always'})+' · 总伤害 '+(totalDmg-window.ggBase.total).toLocaleString('zh-CN',{signDisplay:'always'}) : '设置对照组后，修改参数再计算'}</span></div>
+    <div class="gg-tools">
+      <button class="cond-btn primary" id="dmg-save-sc">＋ 保存为方案</button>
+      <span class="muted">保存后可修改参数计算，方案将并列对比</span>
+    </div>
+    ${damageCompareTable(sc.items, sc.baseId)}
     ${first ? `<div class="damage-final">本次攻击伤害 <b>${first.damage}</b></div>
     <div class="remain-hp">防御方剩余 HP：<b>${first.hp}</b>（${first.hp_pct}%）</div>` : ""}
     <div class="sim-summary">
       <span>共 <b>${hits.length}</b> 次攻击</span>
-      <span>总伤害 <b>${totalDmg}</b></span>
+      <span>总伤害 <b>${res.total}</b></span>
       <span>平均每次 <b>${avgDmg}</b></span>
       <span>最终防御 <b>${finalDef}</b></span>
     </div>
+    ${damageStepsTable(steps)}
     <h3>逐次攻击明细</h3>
     <table>
       <tr><th>次数</th><th>防御</th><th>本次伤害</th><th>剩余HP</th><th>剩余%</th><th>触发</th></tr>
@@ -4130,6 +4370,61 @@ $("#d-calc").addEventListener("click", async () => {
           <td>${h.recovered ? "HP恢复" : ""}</td>
         </tr>`).join("")}
     </table>` : '<div class="empty">无数据</div>';
+  bindDamageScenarioOps();
+}
+
+function bindDamageScenarioOps() {
+  const saveBtn = $("#dmg-save-sc");
+  if (saveBtn) saveBtn.addEventListener("click", () => {
+    const sc = loadDmgScenarios();
+    const res = window.ggLastResult;
+    if (!res || !res.count) return;
+    const idx = sc.items.length;
+    const name = "方案 " + String.fromCharCode(65 + (idx % 26)) + (idx >= 26 ? Math.floor(idx / 26) : "");
+    const id = "sc" + Date.now().toString(36);
+    sc.items.push({ id, name, snap: snapshotDmgForm(), result: {
+      first: res.first, total: res.total, count: res.count, remainHp: res.remainHp,
+    } });
+    if (!sc.baseId) sc.baseId = id;
+    sc.activeId = id;
+    saveDmgScenarios(sc);
+    renderDamageResult(res, res.steps || []);
+  });
+  $("#d-result-body").querySelectorAll(".dmg-sc-load").forEach((b) =>
+    b.addEventListener("click", () => {
+      const sc = loadDmgScenarios();
+      const item = sc.items.find((x) => x.id === b.dataset.id);
+      if (!item || !item.snap) return;
+      restoreDmgForm(item.snap);
+      sc.activeId = item.id;
+      saveDmgScenarios(sc);
+    }));
+  $("#d-result-body").querySelectorAll(".dmg-sc-base").forEach((b) =>
+    b.addEventListener("click", () => {
+      const sc = loadDmgScenarios();
+      sc.baseId = b.dataset.id;
+      saveDmgScenarios(sc);
+      if (window.ggLastResult) renderDamageResult(window.ggLastResult, window.ggLastResult.steps || []);
+    }));
+  $("#d-result-body").querySelectorAll(".dmg-sc-del").forEach((b) =>
+    b.addEventListener("click", () => {
+      const sc = loadDmgScenarios();
+      sc.items = sc.items.filter((x) => x.id !== b.dataset.id);
+      if (sc.baseId === b.dataset.id) sc.baseId = sc.items.length ? sc.items[0].id : "";
+      saveDmgScenarios(sc);
+      if (window.ggLastResult) renderDamageResult(window.ggLastResult, window.ggLastResult.steps || []);
+    }));
+}
+
+$("#d-calc").addEventListener("click", async () => {
+  const res = await runDamageSim();
+  if (res.error) {
+    $("#d-result-body").innerHTML = `<div class="empty">${esc(res.error)}</div>`;
+    return;
+  }
+  window.ggLastResult = res;
+  if (res.first) window.ggCurrent = { first: res.first, total: res.total };
+  renderDamageResult(res, res.steps || []);
 });
 
 function resetSide(side) {
@@ -4312,6 +4607,7 @@ function injectSortAdd(root) {
       else s.sorts.push({ k, o: "desc" });
       if (!s.sorts.length) s.sorts = [{ k: "rarity", o: "desc" }];
       s.page = 0;
+      if (plus.dataset.kind === "picker") savePickerFilterMemory(pickerState.kind);
       loadersByKind()[plus.dataset.kind](0);
     });
   });
@@ -4334,6 +4630,7 @@ function bindSortTh(root) {
         s.sorts = [{ k, o: "desc" }];
       }
       s.page = 0;
+      if (kind === "picker") savePickerFilterMemory(pickerState.kind);
       loadersByKind()[kind](0);
     });
   });
@@ -6341,12 +6638,7 @@ function initMapping() {
 }
 
 /* ---------- 启动 ---------- */
-document.addEventListener('click',e=>{
-  if(e.target.id==='gg-base'){
-    window.ggBase=window.ggCurrent;
-    $('#gg-diff').textContent='对照组 · 首击 '+ggBase.first+' · 总伤害 '+ggBase.total;
-  }
-});
+initDamageViewMode();
 initFilterControls();
 initColumnResize();
 initPairing();

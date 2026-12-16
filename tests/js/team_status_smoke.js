@@ -65,6 +65,9 @@ const sandbox = {
   },
   fetch: () => new Promise(() => {}),      // 同步测试：所有请求挂起
   alert() {}, confirm: () => true,
+  publicSite: false,
+  shelf: [],
+  starRows: () => {},
   location: { href: 'http://127.0.0.1:8765/', hash: '', search: '' },
   navigator: { userAgent: 'node' },
   matchMedia: () => ({ matches: false, addEventListener() {} }),

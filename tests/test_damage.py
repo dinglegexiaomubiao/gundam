@@ -216,5 +216,32 @@ class TestDamageFormula(unittest.TestCase):
             self.assertIn(key, r)
 
 
+class TestDamageSimSteps(unittest.TestCase):
+    """api_damage_sim 返回首击公式链分解（供前端「伤害构成」展示）。"""
+
+    def _q(self, **kw):
+        base = {"dhp": ["5000"], "aua": ["3000"], "aca": ["800"],
+                "dud": ["2800"], "dcd": ["750"], "wp": ["5000"]}
+        base.update({k: [str(v)] for k, v in kw.items()})
+        return base
+
+    def test_返回steps且与首击final_damage一致(self):
+        from src.webapp import api_damage_sim
+        d = api_damage_sim(self._q())
+        self.assertTrue(d["hits"])
+        self.assertTrue(d.get("steps"))
+        keys = [k for k, _ in d["steps"]]
+        self.assertIn("final_damage", keys)
+        self.assertIn("base_damage", keys)
+        self.assertEqual(dict(d["steps"])["final_damage"], d["hits"][0]["damage"])
+
+    def test_无有效HP时steps为空且不影响错误返回(self):
+        from src.webapp import api_damage_sim
+        d = api_damage_sim(self._q(dhp=0))
+        self.assertIn("error", d)
+        self.assertEqual(d["hits"], [])
+        self.assertEqual(d["steps"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -384,6 +384,17 @@ textarea.edit-input { width: 240px; min-height: 40px; resize: vertical; font-fam
 .sbox-list .sbox-item:hover .opt-count { color: inherit; }
 .toolbar .reset-btn { background: var(--panel2); border-color: var(--line); color: var(--muted); }
 .toolbar .reset-btn:hover { border-color: var(--accent); color: var(--text); }
+/* 选择器筛选记忆提示 */
+.picker-mem-hint {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+  color: var(--accent2); background: var(--panel2); border: 1px solid var(--line);
+  border-radius: 8px; padding: 4px 8px; white-space: nowrap;
+}
+.picker-mem-hint button {
+  background: transparent; border: 0; color: var(--muted); cursor: pointer;
+  font-size: 15px; line-height: 1; padding: 0 2px;
+}
+.picker-mem-hint button:hover { color: var(--error, var(--accent)); }
 .form-toggle {
   display: inline-flex; align-items: center; gap: 4px; font-size: 12px;
   color: var(--muted); cursor: pointer; user-select: none;
@@ -527,6 +538,27 @@ textarea.edit-input { width: 240px; min-height: 40px; resize: vertical; font-fam
   position: sticky; top: 0; z-index: 3; background: var(--panel);
   padding-bottom: 10px; margin-bottom: 8px; border-bottom: 1px solid var(--line);
 }
+/* 伤害计算：简洁/完整视图切换 */
+.dmg-mode-bar { margin-bottom: 10px; }
+#tab-damage.calc-compact .dmg-adv { display: none !important; }
+/* 方案对比表 */
+.dmg-compare-wrap { margin: 10px 0 14px; }
+.dmg-compare { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.dmg-compare th, .dmg-compare td { padding: 7px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+.dmg-compare th { color: var(--muted); font-weight: 600; }
+.dmg-compare tr.base { background: var(--panel2); }
+.dmg-badge { display: inline-block; padding: 2px 8px; border: 1px solid var(--accent); border-radius: 10px; color: var(--accent2); }
+.dmg-base-tag { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.dmg-diff.up { color: var(--success, #7ee0a8); }
+.dmg-diff.down { color: var(--error, #ff8f8f); }
+.dmg-sc-ops { white-space: nowrap; }
+.dmg-sc-ops button { padding: 3px 7px; margin-right: 4px; font-size: 11.5px; }
+/* 公式分解 */
+.dmg-steps { margin: 12px 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--panel2); }
+.dmg-steps summary { cursor: pointer; color: var(--accent2); font-size: 13px; }
+.dmg-steps table { margin-top: 8px; }
+.dmg-steps tr.final td { color: var(--accent2); font-weight: 700; }
+
 .sim-summary {
   display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 10px;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;

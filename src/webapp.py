@@ -4140,7 +4140,7 @@ def api_damage_sim(q: dict) -> dict:
 
     dhp = f("dhp", 0)
     if dhp <= 0:
-        return {"hits": [], "error": "请先选择防御方机体以获取 HP"}
+        return {"hits": [], "steps": [], "error": "请先选择防御方机体以获取 HP"}
     aua = f("aua")
     aca = f("aca")
     dud = f("dud")
@@ -4163,6 +4163,7 @@ def api_damage_sim(q: dict) -> dict:
     max_hp = dhp
     hits = []
     recovered = False
+    first_steps = []
     n = 0
     while hp > 0 and n < 300:
         n += 1
@@ -4180,7 +4181,11 @@ def api_damage_sim(q: dict) -> dict:
             attacker_damage_dealt_percent=[buff],
             defender_damage_taken_percent=[debuff],
         )
-        dmg = calculate_damage(attacker, defender, ctx)["final_damage"]
+        calc = calculate_damage(attacker, defender, ctx)
+        dmg = calc["final_damage"]
+        if n == 1:
+            # 首击的公式链分解（供前端「伤害构成」展示；不影响 hits 计算）
+            first_steps = [[k, v] for k, v in calc.items()]
         prev = hp
         hp = max(0.0, hp - dmg)
         recover_now = False
@@ -4211,7 +4216,7 @@ def api_damage_sim(q: dict) -> dict:
         if def_stack_pct and def_stack_max:
             stacks = min(n, int(def_stack_max // def_stack_pct))
             dud = base_dud * (1 + stacks * def_stack_pct / 100)
-    return {"hits": hits}
+    return {"hits": hits, "steps": first_steps if hits else []}
 
 
 def _cond_met(cond: dict, own_unit, enemy_unit, weapon_attrs,

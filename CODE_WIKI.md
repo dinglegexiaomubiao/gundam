@@ -1272,6 +1272,64 @@ SSP（Super SP）是部分机体在 SP 之上的最终形态，属性与技能�
 - **整队结构**：每支队伍 `{id, name, supporter(支援角色id|null), breakStep(突破阶), bench("low"|"mid"|"custom"), customEnemy({unit_defense,character_defense}), slots:[5×{unit,star,weapon,pilot}]}`；
   `payload` 以 JSON 文本存储，前端解析。`bench`/`customEnemy` 随队伍一起持久化，故每队基准独立可回拉。
 
+### 10.14 选择器筛选记忆（按类型共用、跨刷新保留）
+
+组队页一台队伍有 5 槽 ×（机体 + 驾驶员），过去每次 `openPicker()` 都把筛选整体重置，
+导致每加一台都要重选稀有度/词条/形态。现按**类型**记住筛选条件，解决反复重选。
+
+- **存储**：`localStorage` 键 `gundam.picker.filters.v1`，结构 `{ unit:{...}, pilot:{...}, supporter:{...} }`。
+  只存 `PICKER_MEM_FIELDS` 列出的筛选字段（`q/source/rarity/type/series/tags/tag_mode/acq/wfx/
+  wfx_mode/skills/skill_mode/support/affectedTags/match/cond/form/fullCond/sorts`），
+  **不存** `page/exclude/onPick/validate/weaponUnit` 等临时项——每次打开仍按当次队伍重算屏蔽与回调。
+- **读写时点**（`web/app.js`）：
+  - `openPicker()`：先重置为默认值 → 有该类型记忆则恢复并标 `_fromMemory=true` →
+    `applyPickerStateToForm()` 把状态同步回所有控件（与「重置」共用，避免漂移）；
+  - `savePickerFilterMemory(kind)`：点「查询」、切形态、切来源、改排序（含 `+` 加次级排序）时写入；
+  - 「重置」：调 `clearPickerFilterMemory(kind)` 清掉该类型记忆，其他类型不受影响；
+  - 工具栏「已沿用上次筛选 ×」提示可一键清除（等同重置）。
+- **与支援词条的关系**：`openTeamUnitPicker()` 传入的 `defaultTags`（该队支援角色词条）
+  **只在没有记忆时**自动套用；已有记忆时尊重用户上次的标签，另提供「套用支援词条」按钮手动套用
+  （只覆盖 tags，不清空其他条件）。
+- **作用域**：按 kind 共用，因此组队 / 伤害计算 / 配对页的机体选择器共享同一份 `unit` 记忆
+  （用户确认的口径）；`weapon`/`skill`/`uskill` 等非主类型选择器不参与记忆，仍每次全新。
+- **回归测试**：`tests/js/picker_filter_memory_smoke.js`（21 项：分档存储、临时字段不落盘、
+  恢复、重置、支援词条、cond 往返等）。运行：`node tests/js/picker_filter_memory_smoke.js web/app.js`。
+
+### 10.15 伤害计算：多方案对比 / 简洁完整视图 / 公式分解
+
+参考 `ggendb /cal` 的「预设 + 引导式参数」「依赖门控」「hover 帮助」与
+`soshage /formula` 的「多配置并列」「完整/简洁切换」「Active Effects / 战斗报告」，
+在不改伤害公式（`src/damage.py`）的前提下优化了交互层。
+
+- **P0 多方案对比**（`web/app.js` + `web/index.html`）：
+  - 结果区新增「＋ 保存为方案」，把当前表单快照和计算结果存入
+    `localStorage['gundam.damage.scenarios.v1']`，结构
+    `{ items: [{ id, name, snap, result }], baseId, activeId }`。
+  - 快照只含纯数据：`DMG_FIELDS` 记录的输入值 + `DMG_SEL_FIELDS` 记录的选择对象 +
+    `calcSel.lastAbilities`；不存 DOM、函数或 `onPick` 回调，可 JSON 往返、跨刷新保留。
+  - 对比表按「首击伤害」计算差值，支持「设为基准 / 载入 / 删除」。
+  - **坑**：方案的伤害在 `item.result.first`，不是 `item.first`。早期写成
+    `Number(base.first)` 会静默产出 `+NaN`；已改成读取 `base.result.first`，
+    并用显式 `+/-` 拼接差值（`toLocaleString('zh-CN', {signDisplay:'always'})` 在不同
+    Intl 实现下表现不一致），正负分别加 `.up/.down` 高亮。
+- **P1 简洁 / 完整视图**（`web/style.css` + `web/index.html`）：
+  - 顶部 `.dmg-mode-bar` 两个按钮，状态写入 `localStorage['gundam.damage.mode.v1']`。
+  - `initDamageViewMode()` 给支援/零件/能力/修正项等次要控件打 `.dmg-adv`；
+    `#tab-damage.calc-compact .dmg-adv{display:none!important}` 只隐藏 UI，
+    **不改变请求参数和公式**。
+- **P2 伤害构成 / 公式分解**（`src/webapp.py` + `web/app.js`）：
+  - `/api/damage-sim` 在循环里保留**首击** `calculate_damage()` 的完整中间值，
+    返回 `steps: [[key, value], ...]`；错误路径统一返回 `steps: []`。
+  - 前端 `DMG_STEP_LABELS` 把英文 key 映射为中文（驾驶员数值比 / S 曲线 /
+    基础伤害 / 战斗伤害 / 总增伤倍率 / 增伤部分 / 合计伤害 / 暴击修正 / 最终伤害），
+    结果区折叠展示为「伤害构成 · 公式分解」，末行 `final_damage` 与首击伤害一致。
+- **回归测试**：
+  - `tests/js/damage_scenarios_smoke.js`（20 项：快照往返、localStorage 方案增删基准、
+    正差值/no NaN/高亮、公式分解中文与末行、模式切换持久化）；
+  - `tests/test_damage.py::TestDamageSimSteps`（steps 与首击 `final_damage` 对齐、
+    无 HP 时返回空 steps 且不破坏错误结构）。
+  - 实测：Python 211 项、JS 10 个冒烟文件全部通过；`node --check web/app.js` 通过。
+
 ---
 
 ## 11. 故障排查与维护
