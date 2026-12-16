@@ -6,7 +6,8 @@
  *  - 只把收藏中「已拥有 / 培养中 / 已毕业」的支援角色作为分堆来源；
  *  - 筛选结果汇总显示类型 / 伤害类型 / 武器特效，且二级筛选生效；
  *  - 分堆列表禁用已被现有队伍占用、或已在其他堆中选中的机体；
- *  - 多选后可生成独立队伍草稿：支援 + 机体 + 武器 + 原作驾驶员，并发出保存请求。
+ *  - 多选后可生成独立队伍草稿：支援 + 机体 + 武器 + 原作驾驶员，并发出保存请求；
+ *  - ① 稀有度多选、② 结果内稀有度/词条分布筛选、结果卡片直接勾选并生成队伍草稿。
  * 退出码 0 = 全部通过。
  */
 const fs = require('fs');
@@ -171,6 +172,71 @@ const TESTS = `(async () => {
     } catch (_) {}
   }
   o.queryNoPost = !__calls.some((c) => c.url.indexOf('/api/team/support-buckets') === 0 && c.method === 'POST');
+
+  // ---- ② 结果内：稀有度多选 + 词条分布 + 直接勾选生成队伍 ----
+  const mk2 = (id, name, rarity, tags) => ({
+    id, name, rarity, role: 1, role_label: '攻击型', tags,
+    series_name: '机动战士高达', series_ids: [10],
+    damage_types: ['光束'], effects: ['光束损伤提升'],
+    top_weapon: { weapon_id: id * 10, name: '武器' + id, power: 5000, range: 5, attrs_label: '光束' },
+    canonical_pilot: { id: 900 + id, name: '驾驶员' + id, rarity: 5, role: 1, role_label: '攻击型' },
+  });
+  sbState.units = [
+    mk2(5, '新机A', 5, ['高达', '主角']),
+    mk2(6, '新机B', 4, ['高达', '吉翁']),
+    mk2(7, '新机C', 3, ['高达']),
+  ];
+  sbState.subRarities = [];
+  sbState.subTag = '';
+  sbState.picked = new Set();
+  sbState.pickedOrder = [];
+  sbState.rarities = [5, 3];
+  renderSbRarityChips();
+  const rarityHtml = document.querySelector('#sb-rarities').innerHTML;
+  o.rarityActive = rarityHtml.includes('data-rarity="5" aria-pressed="true"') &&
+    rarityHtml.includes('data-rarity="3" aria-pressed="true"') &&
+    rarityHtml.includes('data-rarity="4" aria-pressed="false"');
+  toggleSbRarity('main', '4');
+  o.rarityToggledOn = sbState.rarities.join(',') === '5,4,3';
+  toggleSbRarity('main', '4');
+  o.rarityToggledOff = sbState.rarities.join(',') === '5,3';
+
+  renderSbUnits();
+  o.unitsHtml = document.querySelector('#sb-units').innerHTML;
+  o.hasPickBox = o.unitsHtml.includes('class="sb-pick" data-unit="5"');
+  o.hasAllTags = o.unitsHtml.includes('主角') && o.unitsHtml.includes('吉翁');
+  o.tagDistHtml = document.querySelector('#sb-tag-dist').innerHTML;
+  o.tagDistCounts = o.tagDistHtml.includes('高达 <b>×3</b>') &&
+    o.tagDistHtml.includes('主角 <b>×1</b>') && o.tagDistHtml.includes('吉翁 <b>×1</b>');
+
+  sbState.subRarities = [4, 3];
+  renderSbUnits();
+  o.subRarityHtml = document.querySelector('#sb-units').innerHTML;
+  o.subRarityFiltered = o.subRarityHtml.includes('新机B') &&
+    o.subRarityHtml.includes('新机C') && !o.subRarityHtml.includes('新机A');
+  sbState.subRarities = [];
+  sbState.subTag = '吉翁';
+  renderSbUnits();
+  o.tagFilteredHtml = document.querySelector('#sb-units').innerHTML;
+  o.tagFiltered = o.tagFilteredHtml.includes('新机B') && !o.tagFilteredHtml.includes('新机A');
+  sbState.subTag = '';
+  renderSbUnits();
+
+  o.pickOk1 = toggleSbPick('5', true);
+  o.pickOk2 = toggleSbPick('6', true);
+  o.pickedCount = sbState.picked.size;
+  o.pickBlockedUsed = toggleSbPick('2', true) === false;
+  o.pickedStillTwo = sbState.picked.size === 2;
+  o.pickedBar = document.querySelector('#sb-picked-count').textContent;
+  __armed = true;
+  await generatePickedTeams();
+  __armed = false;
+  const pickedTeam = teamState.teams[teamState.teams.length - 1];
+  o.pickedTeamId = pickedTeam.id;
+  o.pickedTeamUnits = pickedTeam.slots.filter((s) => s.unit).map((s) => s.unit.id).join(',');
+  o.pickedTeamWeapons = pickedTeam.slots.filter((s) => s.weapon).map((s) => s.weapon.id).join(',');
+  o.pickedCleared = sbState.picked.size === 0;
+  o.pickedSaved = __calls.filter((c) => c.url.indexOf('/api/team/save') === 0).length >= 3;
   return o;
 })()`;
 
@@ -195,6 +261,18 @@ ctx.__outPromise.then((o) => {
     ['查询走 GET + payload（兼容只读生产站）', o.queryMethod === 'GET' && o.queryNoPost === true],
     ['查询载荷带驾驶员限定', o.queryHasPilot === true],
     ['查询载荷带已拥有支援角色', o.querySupporterIds === '300'],
+    ['① 稀有度多选高亮正确', o.rarityActive === true],
+    ['① 稀有度可切换增删', o.rarityToggledOn === true && o.rarityToggledOff === true],
+    ['② 结果卡片带勾选框', o.hasPickBox === true],
+    ['② 结果卡片展示完整词条', o.hasAllTags === true],
+    ['② 词条分布统计正确', o.tagDistCounts === true],
+    ['② 结果内稀有度多选生效', o.subRarityFiltered === true],
+    ['② 点击词条分布可过滤结果', o.tagFiltered === true],
+    ['② 可直接勾选机体', o.pickOk1 === true && o.pickOk2 === true && o.pickedCount === 2],
+    ['② 已被队伍占用的机体不可勾选', o.pickBlockedUsed === true && o.pickedStillTwo === true],
+    ['② 已选数量提示正确', o.pickedBar === '已选 2 / 5 台'],
+    ['② 直接勾选可生成队伍草稿', o.pickedTeamUnits === '5,6' && o.pickedTeamWeapons === '50,60'],
+    ['② 生成后清空已选并保存', o.pickedCleared === true && o.pickedSaved === true],
   ];
   let bad = 0;
   for (const [name, ok] of checks) {

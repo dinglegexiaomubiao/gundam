@@ -17,11 +17,15 @@ let currentSupporter = null;
 
 // 组队：按已拥有支援角色分堆选机体
 const SB_OWNED_PLANS = new Set(["已拥有", "培养中", "已毕业"]);
+const SB_RARITY_LABEL = { 5: "UR", 4: "SSR", 3: "SR", 2: "R", 1: "N" };
+const SB_PICK_MAX = 5;
 const sbState = {
-  series: "", tags: [], wfx: "",
+  series: "", tags: [], wfx: "", rarities: [],
   pilotSeries: "", pilotTags: [],
+  subRarities: [], subTag: "",
   units: [], buckets: [], summary: null,
   selected: new Map(),
+  picked: new Set(), pickedOrder: [],
 };
 const colWidths = {};
 const colFlex = {};
@@ -6512,6 +6516,10 @@ function renderSbSelectedFilters() {
   const box = $("#sb-selected-filters");
   if (!box) return;
   const chips = [];
+  if (sbState.rarities.length) {
+    const label = sbState.rarities.map((r) => SB_RARITY_LABEL[r] || r).join(" / ");
+    chips.push(`<span class="chip">稀有度：${esc(label)} <button type="button" data-sb-remove="rarity" title="清除稀有度">×</button></span>`);
+  }
   if (sbState.series) {
     const label = (comboboxes["#sb-series-box"]?.options || [])
       .find((o) => String(o.value) === String(sbState.series))?.label || sbState.series;
@@ -6535,7 +6543,8 @@ function renderSbSelectedFilters() {
   box.querySelectorAll("[data-sb-remove]").forEach((b) => {
     b.addEventListener("click", () => {
       const kind = b.dataset.sbRemove;
-      if (kind === "series") { sbState.series = ""; syncCombobox("#sb-series-box"); }
+      if (kind === "rarity") { sbState.rarities = []; renderSbRarityChips(); }
+      else if (kind === "series") { sbState.series = ""; syncCombobox("#sb-series-box"); }
       else if (kind === "pilot-series") { sbState.pilotSeries = ""; syncCombobox("#sb-pilot-series-box"); }
       else if (kind === "wfx") { sbState.wfx = ""; syncCombobox("#sb-wfx-box"); }
       else if (kind === "pilot-tag") { sbState.pilotTags = sbState.pilotTags.filter((t) => t !== b.dataset.v); }
@@ -6543,6 +6552,40 @@ function renderSbSelectedFilters() {
       renderSbSelectedFilters();
     });
   });
+}
+
+/* 稀有度多选（① 关卡限定 / ② 结果内再筛选 共用） */
+function sbRarityChipsHtml(selected) {
+  const sel = selected || [];
+  return [5, 4, 3, 2, 1].map((r) => {
+    const on = sel.includes(r);
+    return `<button type="button" class="chip sb-rarity-chip${on ? " active" : ""}" data-rarity="${r}" aria-pressed="${on ? "true" : "false"}">${SB_RARITY_LABEL[r]}</button>`;
+  }).join("");
+}
+
+function renderSbRarityChips() {
+  const step1 = $("#sb-rarities");
+  if (step1) step1.innerHTML = sbRarityChipsHtml(sbState.rarities);
+  const step2 = $("#sb-sub-rarities");
+  if (step2) step2.innerHTML = sbRarityChipsHtml(sbState.subRarities);
+}
+
+function toggleSbRarity(kind, value) {
+  const key = kind === "sub" ? "subRarities" : "rarities";
+  const list = sbState[key];
+  const v = Number(value);
+  if (!v) return;
+  const i = list.indexOf(v);
+  if (i >= 0) list.splice(i, 1);
+  else list.push(v);
+  list.sort((a, b) => b - a);
+  renderSbRarityChips();
+  if (key === "rarities") {
+    renderSbSelectedFilters();
+  } else {
+    renderSbUnits();
+    renderSbBuckets();
+  }
 }
 
 function renderSbSummary(summary) {
@@ -6560,18 +6603,25 @@ function renderSbSummary(summary) {
     <div class="sb-sum-card"><h4>伤害类型</h4>
       <div class="sb-chips">${chips(summary.damage_types)}</div></div>
     <div class="sb-sum-card"><h4>武器特效</h4>
-      <div class="sb-chips">${chips(summary.effects)}</div></div>`;
+      <div class="sb-chips">${chips(summary.effects)}</div></div>
+    <div class="sb-sum-card"><h4>词条分布</h4>
+      <div class="sb-chips">${(summary.tags || []).map((x) =>
+        `<span class="chip">${esc(x.name)} ×${x.count}</span>`).join(" ") || '<span class="muted">—</span>'}</div></div>`;
 }
 
-function sbFilteredUnits() {
+function sbFilteredUnits(opts) {
+  const ignoreTag = !!(opts && opts.ignoreTag);
   const q = ($("#sb-sub-q")?.value || "").trim().toLowerCase();
   const role = $("#sb-sub-role")?.value || "";
   const damage = $("#sb-sub-damage")?.value || "";
   const effect = $("#sb-sub-effect")?.value || "";
+  const rarities = sbState.subRarities || [];
   return (sbState.units || []).filter((u) => {
+    if (rarities.length && !rarities.includes(Number(u.rarity))) return false;
     if (role && u.role_label !== role) return false;
     if (damage && !(u.damage_types || []).includes(damage)) return false;
     if (effect && !(u.effects || []).includes(effect)) return false;
+    if (!ignoreTag && sbState.subTag && !(u.tags || []).includes(sbState.subTag)) return false;
     if (q) {
       const hay = [u.name, u.role_label, u.series_name, ...(u.tags || []),
         ...(u.effects || []), u.top_weapon?.name].filter(Boolean).join(" ").toLowerCase();
@@ -6581,28 +6631,116 @@ function sbFilteredUnits() {
   });
 }
 
+/* 结果内词条分布：按当前再筛选（不含词条过滤本身）统计，点击可切换词条过滤 */
+function renderSbTagDist() {
+  const box = $("#sb-tag-dist");
+  if (!box) return;
+  if (!sbState.units.length) {
+    box.innerHTML = "";
+    return;
+  }
+  const base = sbFilteredUnits({ ignoreTag: true });
+  const counts = new Map();
+  base.forEach((u) => (u.tags || []).forEach((t) => {
+    if (t) counts.set(t, (counts.get(t) || 0) + 1);
+  }));
+  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), "zh-CN"));
+  if (!rows.length) {
+    box.innerHTML = '<span class="muted">当前结果没有词条信息</span>';
+    return;
+  }
+  box.innerHTML = `<span class="muted">词条分布（当前 ${base.length} 台，点击词条可过滤）：</span>` +
+    rows.map(([t, c]) => {
+      const on = sbState.subTag === t;
+      return `<button type="button" class="chip sb-tag-chip${on ? " active" : ""}" data-sb-tag="${esc(t)}" aria-pressed="${on ? "true" : "false"}">${esc(t)} <b>×${c}</b></button>`;
+    }).join("");
+}
+
 function renderSbUnits() {
   const box = $("#sb-units");
   if (!box) return;
   const units = sbFilteredUnits();
   const count = $("#sb-sub-count");
   if (count) count.textContent = `显示 ${units.length} / ${sbState.units.length} 台`;
+  updateSbPickedBar();
+  renderSbTagDist();
   if (!units.length) {
     box.innerHTML = '<div class="empty">再筛选后没有机体，请放宽条件。</div>';
     return;
   }
+  const used = sbExistingUnitIds();
+  const inBucket = sbSelectedIds(null);
   box.innerHTML = units.map((u) => {
     const w = u.top_weapon || {};
-    return `<article class="sb-unit">
-      <div class="sb-unit-head">${rarityBadge(u.rarity)}<b>${esc(u.name)}</b>${roleBadge(u.role, u.role_label)}</div>
+    const id = String(u.id);
+    const picked = sbState.picked.has(id);
+    const isUsed = used.has(id);
+    const isBucket = !picked && inBucket.has(id);
+    const disabled = isUsed || isBucket;
+    const why = isUsed ? "已被现有队伍占用" : isBucket ? "已在支援分堆中选中" : "勾选后可生成队伍草稿";
+    const tags = (u.tags || []);
+    return `<article class="sb-unit${picked ? " picked" : ""}">
+      <div class="sb-unit-head">
+        <input type="checkbox" class="sb-pick" data-unit="${esc(u.id)}" ${picked ? "checked" : ""} ${disabled ? "disabled" : ""} title="${esc(why)}" aria-label="选择 ${esc(u.name)}">
+        ${rarityBadge(u.rarity)}<b>${esc(u.name)}</b>${roleBadge(u.role, u.role_label)}
+        ${isUsed ? '<span class="chip">已被队伍占用</span>' : isBucket ? '<span class="chip">已入支援堆</span>' : ""}
+      </div>
       <div class="sb-unit-meta">
-        <div>${esc(u.series_name || "—")} · ${(u.tags || []).slice(0, 5).map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") || '<span class="muted">无词条</span>'}</div>
+        <div>${esc(u.series_name || "—")} · 词条：${tags.map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") || '<span class="muted">无词条</span>'}</div>
         <div>最强武器：${esc(w.name || "—")} · 威力 ${fmtNum(w.power || 0)} · 射程 ${esc(w.range ?? "—")} · ${esc(w.attrs_label || "—")}</div>
         <div>伤害类型：${(u.damage_types || []).map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") || '<span class="muted">—</span>'}</div>
         <div>特效：${(u.effects || []).slice(0, 6).map((e) => `<span class="chip">${esc(e)}</span>`).join(" ") || '<span class="muted">无</span>'}</div>
       </div>
     </article>`;
   }).join("");
+  bindSbUnitPickEvents();
+}
+
+function updateSbPickedBar() {
+  const n = sbState.picked ? sbState.picked.size : 0;
+  const cnt = $("#sb-picked-count");
+  if (cnt) cnt.textContent = `已选 ${n} / ${SB_PICK_MAX} 台`;
+  const btn = $("#sb-picked-generate");
+  if (btn) btn.disabled = n === 0;
+}
+
+function toggleSbPick(uid, on) {
+  const id = String(uid);
+  if (on === undefined) on = !sbState.picked.has(id);
+  if (on) {
+    if (sbState.picked.has(id)) return true;
+    if (sbExistingUnitIds().has(id)) {
+      if (typeof alert === "function") alert("该机体已被现有队伍占用");
+      return false;
+    }
+    if (sbSelectedIds(null).has(id)) {
+      if (typeof alert === "function") alert("该机体已在支援分堆中选中");
+      return false;
+    }
+    if (sbState.picked.size >= SB_PICK_MAX) {
+      if (typeof alert === "function") alert(`直接选择最多 ${SB_PICK_MAX} 台机体（一支队伍上限）`);
+      return false;
+    }
+    sbState.picked.add(id);
+    sbState.pickedOrder.push(id);
+  } else {
+    sbState.picked.delete(id);
+    sbState.pickedOrder = sbState.pickedOrder.filter((x) => x !== id);
+  }
+  renderSbUnits();
+  renderSbBuckets();
+  return true;
+}
+
+function bindSbUnitPickEvents() {
+  const box = $("#sb-units");
+  if (!box) return;
+  box.querySelectorAll('input.sb-pick[data-unit]').forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const uid = String(cb.dataset.unit);
+      if (!toggleSbPick(uid, cb.checked)) cb.checked = sbState.picked.has(uid);
+    });
+  });
 }
 
 function renderSbBuckets() {
@@ -6622,10 +6760,14 @@ function renderSbBuckets() {
     const rows = ids.map((id) => {
       const u = sbState.units.find((x) => String(x.id) === String(id));
       if (!u) return "";
+      const key = String(id);
       const other = sbSelectedIds(b.id);
-      const blocked = used.has(String(id)) || other.has(String(id));
-      const checked = selected.has(String(id));
-      const why = used.has(String(id)) ? "已被现有队伍占用" : other.has(String(id)) ? "已在其他支援堆中选中" : "";
+      const picked = sbState.picked.has(key);
+      const checked = selected.has(key);
+      const blocked = used.has(key) || other.has(key) || (picked && !checked);
+      const why = used.has(key) ? "已被现有队伍占用"
+        : picked && !checked ? "已在筛选结果中直接选中"
+        : other.has(key) ? "已在其他支援堆中选中" : "";
       return `<div class="sb-bucket-row ${blocked && !checked ? "blocked" : ""}">
         <label title="${esc(why)}">
           <input type="checkbox" data-bucket="${esc(b.id)}" data-unit="${esc(id)}" ${checked ? "checked" : ""} ${blocked && !checked ? "disabled" : ""}>
@@ -6662,6 +6804,11 @@ function bindSbBucketEvents() {
           return;
         }
         const other = sbSelectedIds(bid);
+        if (sbState.picked.has(uid)) {
+          cb.checked = false;
+          alert("该机体已在筛选结果中直接选中");
+          return;
+        }
         if (sbExistingUnitIds().has(uid) || other.has(uid)) {
           cb.checked = false;
           alert("该机体已被其他队伍或其他支援堆占用");
@@ -6672,6 +6819,7 @@ function bindSbBucketEvents() {
         set.delete(uid);
       }
       renderSbBuckets();
+      renderSbUnits();
     });
   });
 }
@@ -6685,7 +6833,7 @@ async function runSupportBucketQuery() {
     const owned = sbOwnedSupporters().filter((s) => !sbExistingSupporterIds().has(String(s.id)));
     const body = {
       q: $("#sb-q")?.value || "",
-      rarity: $("#sb-rarity")?.value || "",
+      rarities: sbState.rarities || [],
       type: $("#sb-type")?.value || "",
       series: sbState.series || "",
       tags: sbState.tags || [],
@@ -6709,6 +6857,17 @@ async function runSupportBucketQuery() {
     sbState.buckets = res.buckets || [];
     sbState.summary = res.summary || null;
     sbState.selected = new Map();
+    sbState.picked = new Set();
+    sbState.pickedOrder = [];
+    sbState.subRarities = [];
+    sbState.subTag = "";
+    ["#sb-sub-q", "#sb-sub-role", "#sb-sub-damage", "#sb-sub-effect"].forEach((s) => {
+      const el = $(s);
+      if (!el) return;
+      if (s === "#sb-sub-q") el.value = "";
+      else el.selectedIndex = 0;
+    });
+    renderSbRarityChips();
 
     const dmgSel = $("#sb-sub-damage"), effSel = $("#sb-sub-effect");
     if (dmgSel) dmgSel.innerHTML = '<option value="">全部伤害类型</option>' +
@@ -6733,14 +6892,20 @@ function resetSbFilters() {
   sbState.series = "";
   sbState.tags = [];
   sbState.wfx = "";
+  sbState.rarities = [];
   sbState.pilotSeries = "";
   sbState.pilotTags = [];
+  sbState.subRarities = [];
+  sbState.subTag = "";
+  sbState.picked = new Set();
+  sbState.pickedOrder = [];
   ["#sb-q", "#sb-sub-q"].forEach((s) => { const el = $(s); if (el) el.value = ""; });
-  ["#sb-rarity", "#sb-type", "#sb-tag-mode", "#sb-match", "#sb-pilot-tag-mode", "#sb-sub-role", "#sb-sub-damage", "#sb-sub-effect"].forEach((s) => {
+  ["#sb-type", "#sb-tag-mode", "#sb-match", "#sb-pilot-tag-mode", "#sb-sub-role", "#sb-sub-damage", "#sb-sub-effect"].forEach((s) => {
     const el = $(s); if (el) el.selectedIndex = 0;
   });
   syncCombobox("#sb-series-box"); syncCombobox("#sb-tag-box"); syncCombobox("#sb-wfx-box");
   syncCombobox("#sb-pilot-series-box"); syncCombobox("#sb-pilot-tag-box");
+  renderSbRarityChips();
   renderSbSelectedFilters();
   runSupportBucketQuery();
 }
@@ -6749,6 +6914,7 @@ function openSupportBucketModal() {
   const modal = $("#support-bucket-modal");
   if (!modal) return;
   modal.classList.remove("hidden");
+  renderSbRarityChips();
   renderSbSelectedFilters();
   runSupportBucketQuery();
 }
@@ -6808,6 +6974,88 @@ async function generateSupportBucketTeams() {
   $("#support-bucket-modal").classList.add("hidden");
   activateTab("team");
   if (msg) msg.textContent = `已生成 ${created.length} 支队伍草稿`;
+}
+
+/* ② 筛选结果里直接勾选的机体 → 生成一支队伍草稿（自动匹配最合适的已拥有支援角色） */
+async function generatePickedTeams() {
+  const msg = $("#sb-picked-msg");
+  const order = (sbState.pickedOrder || []).filter((id) => sbState.picked.has(id));
+  if (!order.length) {
+    if (msg) msg.textContent = "请先在筛选结果里勾选机体";
+    return;
+  }
+  if (msg) msg.textContent = "正在生成队伍草稿…";
+  const usedUnits = sbExistingUnitIds();
+  const usedPilots = usedIdsAcrossTeams("pilot", null, null);
+  const usedSupporters = sbExistingSupporterIds();
+  const units = order
+    .map((id) => sbState.units.find((u) => String(u.id) === String(id)))
+    .filter((u) => u && !usedUnits.has(String(u.id)))
+    .slice(0, SB_PICK_MAX);
+  if (!units.length) {
+    if (msg) msg.textContent = "所选机体已被现有队伍占用";
+    return;
+  }
+  const team = newTeam();
+  // 自动匹配能覆盖最多所选机体的已拥有支援角色（并列取加成最高者）；匹配不到则留空
+  let best = null;
+  (sbState.buckets || []).forEach((b) => {
+    if (!b || usedSupporters.has(String(b.id))) return;
+    const hit = (b.unit_ids || []).filter((id) =>
+      units.some((u) => String(u.id) === String(id))).length;
+    if (!hit) return;
+    if (!best || hit > best.hit ||
+      (hit === best.hit && Number(b.leader_pct || 0) > Number(best.b.leader_pct || 0))) {
+      best = { b, hit };
+    }
+  });
+  if (best) team.supporter = { id: best.b.id, name: best.b.name, rarity: best.b.rarity };
+  team.name = `${units[0].name} 方案`;
+  let slot = 0;
+  for (const u of units) {
+    if (slot >= 5) break;
+    const s = team.slots[slot];
+    const ultimate = (u.tags || []).includes("终极");
+    s.unit = { id: u.id, name: u.name, rarity: u.rarity, role: u.role, role_label: u.role_label, ultimate };
+    s.star = ultimate ? 0 : 3;
+    if (u.top_weapon?.weapon_id) s.weapon = { id: u.top_weapon.weapon_id, name: u.top_weapon.name };
+    let pilot = u.canonical_pilot || null;
+    if (!pilot) {
+      try {
+        const c = await api(`/api/canonical?unit_id=${encodeURIComponent(u.id)}`);
+        pilot = c && c.pilot ? c.pilot : null;
+      } catch (_) {}
+    }
+    if (pilot && !usedPilots.has(String(pilot.id))) {
+      s.pilot = { id: pilot.id, name: pilot.name, rarity: pilot.rarity, role: pilot.role, role_label: pilot.role_label };
+      usedPilots.add(String(pilot.id));
+    }
+    usedUnits.add(String(u.id));
+    slot += 1;
+  }
+  teamState.teams.push(team);
+  sbState.picked = new Set();
+  sbState.pickedOrder = [];
+  saveTeamState();
+  renderTeam();
+  computeTeam(team.id);
+  $("#support-bucket-modal")?.classList.add("hidden");
+  activateTab("team");
+  if (msg) msg.textContent = "已生成队伍草稿";
+}
+
+function clearSbSubFilters() {
+  sbState.subRarities = [];
+  sbState.subTag = "";
+  ["#sb-sub-q", "#sb-sub-role", "#sb-sub-damage", "#sb-sub-effect"].forEach((s) => {
+    const el = $(s);
+    if (!el) return;
+    if (s === "#sb-sub-q") el.value = "";
+    else el.selectedIndex = 0;
+  });
+  renderSbRarityChips();
+  renderSbUnits();
+  renderSbBuckets();
 }
 
 async function openTeamUnitPicker(team, slot) {
@@ -6916,10 +7164,28 @@ function initTeam() {
   $("#sb-query")?.addEventListener("click", runSupportBucketQuery);
   $("#sb-reset")?.addEventListener("click", resetSbFilters);
   $("#sb-generate")?.addEventListener("click", generateSupportBucketTeams);
+  $("#sb-picked-generate")?.addEventListener("click", generatePickedTeams);
+  $("#sb-sub-clear")?.addEventListener("click", clearSbSubFilters);
+  ["#sb-rarities", "#sb-sub-rarities"].forEach((sel) => {
+    $(sel)?.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest(".sb-rarity-chip") : null;
+      if (!btn) return;
+      toggleSbRarity(sel === "#sb-sub-rarities" ? "sub" : "main", btn.dataset.rarity);
+    });
+  });
+  $("#sb-tag-dist")?.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest("[data-sb-tag]") : null;
+    if (!btn) return;
+    const t = btn.dataset.sbTag || "";
+    sbState.subTag = sbState.subTag === t ? "" : t;
+    renderSbUnits();
+    renderSbBuckets();
+  });
   ["#sb-sub-q", "#sb-sub-role", "#sb-sub-damage", "#sb-sub-effect"].forEach((sel) => {
     $(sel)?.addEventListener("input", () => { renderSbUnits(); renderSbBuckets(); });
     $(sel)?.addEventListener("change", () => { renderSbUnits(); renderSbBuckets(); });
   });
+  renderSbRarityChips();
 
   const list = $("#team-list");
   list.addEventListener("click", onTeamListClick);

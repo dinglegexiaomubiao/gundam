@@ -1613,6 +1613,20 @@ def _not_in_clause(col: str, ids: list[int]) -> str:
     return f"{col} NOT IN (" + ",".join("?" for _ in ids) + ")"
 
 
+def _rarity_where(col: str, rarity: str) -> tuple[str, list[int]]:
+    """稀有度过滤：支持单值 "5" 或逗号分隔多值 "5,4"（稀有度多选）。"""
+    vals: list[int] = []
+    for part in str(rarity or "").split(","):
+        part = part.strip()
+        if part.isdigit() and int(part) not in vals:
+            vals.append(int(part))
+    if not vals:
+        return "", []
+    if len(vals) == 1:
+        return f"{col} = ?", [vals[0]]
+    return f"{col} IN (" + ",".join("?" for _ in vals) + ")", vals
+
+
 def api_picker(kind: str, q: str, source: str, rarity: str, type_: str,
                series: str, tags: str, tag_mode: str, sort: str, order: str,
                limit: int, offset: int,
@@ -1676,9 +1690,10 @@ def api_picker(kind: str, q: str, source: str, rarity: str, type_: str,
         else:
             where = ["u.name LIKE ? ESCAPE '\\'"]
             args: list = [like]
-            if rarity:
-                where.append("u.rarity = ?")
-                args.append(int(rarity))
+            rarity_sql, rarity_args = _rarity_where("u.rarity", rarity)
+            if rarity_sql:
+                where.append(rarity_sql)
+                args += rarity_args
             if acq:
                 if acq == "other":
                     where.append("u.acquisition != 1")
@@ -1778,9 +1793,10 @@ def api_picker(kind: str, q: str, source: str, rarity: str, type_: str,
         else:
             where = ["c.name LIKE ? ESCAPE '\\'"]
             args: list = [like]
-            if rarity:
-                where.append("c.rarity = ?")
-                args.append(int(rarity))
+            rarity_sql, rarity_args = _rarity_where("c.rarity", rarity)
+            if rarity_sql:
+                where.append(rarity_sql)
+                args += rarity_args
             preds, f_args = _filter_predicates("c", series, type_, tags, tag_mode or "any")
             if preds:
                 join = " OR " if match == "or" else " AND "
@@ -3166,7 +3182,7 @@ def api_support_buckets(payload: dict) -> dict:
     exclude = _bucket_csv(payload.get("exclude"))
     q = str(payload.get("q") or "").strip()
     type_ = str(payload.get("type") or "").strip()
-    rarity = str(payload.get("rarity") or "").strip()
+    rarity = _bucket_csv(payload.get("rarities")) or str(payload.get("rarity") or "").strip()
     wfx = _bucket_csv(payload.get("wfx"))
     tag_mode = str(payload.get("tag_mode") or "any")
     wfx_mode = str(payload.get("wfx_mode") or "any")
@@ -3290,6 +3306,7 @@ def api_support_buckets(payload: dict) -> dict:
     role_counts = Counter(u.get("role_label") or "—" for u in units)
     effect_counts = Counter(name for u in units for name in u["effects"])
     damage_counts = Counter(t for u in units for t in u["damage_types"])
+    tag_counts = Counter(t for u in units for t in (u.get("tags") or []) if t)
     role_order = [ROLE_NAMES[i] for i in (1, 2, 3) if ROLE_NAMES.get(i) in role_counts]
     role_order += sorted(k for k in role_counts if k not in role_order)
     summary = {
@@ -3300,6 +3317,9 @@ def api_support_buckets(payload: dict) -> dict:
         ],
         "damage_types": [
             {"name": k, "count": v} for k, v in damage_counts.most_common()
+        ],
+        "tags": [
+            {"name": k, "count": v} for k, v in tag_counts.most_common(80)
         ],
     }
 

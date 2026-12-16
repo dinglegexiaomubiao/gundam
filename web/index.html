@@ -823,11 +823,7 @@
         <p class="muted">按关卡要求的系列 / 词条筛选机体。结果会同时汇总类型、伤害类型与武器特效。</p>
         <div class="toolbar sb-filter-bar">
           <input id="sb-q" type="search" placeholder="机体名称…" aria-label="机体名称">
-          <select id="sb-rarity" aria-label="稀有度">
-            <option value="">全部稀有度</option><option value="5">UR</option>
-            <option value="4">SSR</option><option value="3">SR</option>
-            <option value="2">R</option><option value="1">N</option>
-          </select>
+          <div id="sb-rarities" class="sb-rarity-group" role="group" aria-label="稀有度多选（可多选）"></div>
           <select id="sb-type" aria-label="机体类型">
             <option value="">全部类型</option><option value="1">攻击型</option>
             <option value="2">耐久型</option><option value="3">支援型</option>
@@ -875,15 +871,23 @@
       </section>
 
       <section class="sb-step">
-        <h3>② 筛选结果再筛选</h3>
+        <h3>② 筛选结果再筛选与直接选择</h3>
+        <p class="muted">可按稀有度（多选）、词条分布再次筛选；可直接勾选最多 5 台机体生成队伍草稿，也可在下方按支援角色分堆多选。</p>
         <div class="toolbar sb-sub-bar">
           <input id="sb-sub-q" type="search" placeholder="结果内搜索名称 / 词条…" aria-label="结果内搜索">
+          <div id="sb-sub-rarities" class="sb-rarity-group" role="group" aria-label="结果内稀有度多选"></div>
           <select id="sb-sub-role" aria-label="结果类型"><option value="">全部类型</option><option value="攻击型">攻击型</option><option value="耐久型">耐久型</option><option value="支援型">支援型</option></select>
           <select id="sb-sub-damage" aria-label="伤害类型"><option value="">全部伤害类型</option></select>
           <select id="sb-sub-effect" aria-label="武器特效"><option value="">全部特效</option></select>
           <button id="sb-sub-clear" class="cond-btn">清除再筛选</button>
           <span id="sb-sub-count" class="muted"></span>
         </div>
+        <div class="sb-picked-bar">
+          <span id="sb-picked-count" class="muted">已选 0 / 5 台</span>
+          <button id="sb-picked-generate" class="cond-btn primary" disabled>用已选机体生成队伍草稿</button>
+          <span id="sb-picked-msg" class="muted"></span>
+        </div>
+        <div id="sb-tag-dist" class="sb-tag-dist"></div>
         <div id="sb-units" class="sb-units"></div>
       </section>
 

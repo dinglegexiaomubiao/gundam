@@ -1338,12 +1338,18 @@ SSP（Super SP）是部分机体在 SP 之上的最终形态，属性与技能�
 
 - **入口与流程**（`web/index.html` + `web/app.js`）：
   - 组队页新增「按支援分堆组队」按钮，打开 `#support-bucket-modal`。
-  - ① 关卡限定：机体系列 / 词条（`tag_mode` + `match`）、武器特效；
+  - ① 关卡限定：机体系列 / 词条（`tag_mode` + `match`）、武器特效、**稀有度多选**（UR~N 切换芯片，
+    请求体传 `rarities` 数组，后端用 `_rarity_where` 拼 `IN`）；
     **驾驶员限定**用 `pairing.canonical_assoc()` 反查机体，支持驾驶员系列 / 词条。
-  - 结果汇总：按 `role_label` / `damage_types` / `effects`（特效去 `LVn` 后统计）给出数量。
-  - ② 再筛选：结果内按名称/词条、类型、伤害类型、武器特效二次过滤，只影响展示与可选集合。
+  - 结果汇总：按 `role_label` / `damage_types` / `effects` / **`tags` 词条分布**（后端 `summary.tags`）给出数量。
+  - ② 再筛选：结果内按名称/词条、**稀有度多选**、类型、伤害类型、武器特效二次过滤；
+    提供**词条分布**（基于当前再筛选结果，点击词条可切换过滤）；「清除再筛选」清空全部二级条件。
+  - ② 直接选择：每台结果卡片带复选框，可直接勾选最多 5 台机体；
+    已被现有队伍占用、或已在支援堆中选中的机体禁用；已选条形栏可一键
+    「用已选机体生成队伍草稿」，自动匹配覆盖所选机体最多、加成最高的已拥有支援角色（无则留空），
+    写入最强武器 + 原作驾驶员并保存。
   - ③ 分堆：每个收藏支援角色一张列表，列出其 `cond_groups` 能覆盖的机体；每堆最多 5 台。
-    已被现有队伍占用的机体、或已在其他支援堆选中的机体，会被禁用。
+    已被现有队伍占用、已在结果中直接选中、或已在其他支援堆选中的机体，会被禁用。
   - 「生成所选队伍草稿」：每个支援堆生成一支队伍，写入支援角色 + 机体 + 非 MAP 最强武器 +
     原作驾驶员；驾驶员也做跨队伍去重；生成后保存并触发 `/api/team/preview`。
 - **后端**（`src/webapp.py`）：
@@ -1356,13 +1362,14 @@ SSP（Super SP）是部分机体在 SP 之上的最终形态，属性与技能�
     `max_range`、`damage_types`、`effects`。
   - 支援分堆用 `api_supporter_detail()` 的 `cond_groups`；`_support_group_hits_unit()`
     按 `mode=and|or` 判断标签/系列命中，无条件的支援视为通用。
-  - `api_picker()` 的机体结果新增 `series_ids` 字段，供驾驶员/支援条件匹配使用（对旧调用兼容）。
+  - `api_picker()` 的机体结果新增 `series_ids` 字段，供驾驶员/支援条件匹配使用（对旧调用兼容）；
+    `rarity` 参数支持逗号分隔多值（`_rarity_where`），`api_support_buckets` 接收 `rarities` 数组。
 - **回归测试**：
-  - `tests/test_support_buckets.py`（9 项：条件分支、特效归一、汇总结构、支援命中、
-    驾驶员词条反查、exclude、HTTP GET payload 与 POST 均可用）；
-  - `tests/js/team_support_buckets_smoke.js`（16 项：收藏口径、汇总、二级筛选、
-    禁用规则、生成队伍与保存请求、查询走 GET + payload）。
-  - 实测：Python 220 项、JS 11 个冒烟文件全部通过；`node --check web/app.js` 通过。
+  - `tests/test_support_buckets.py`（13 项：条件分支、特效归一、稀有度 `_rarity_where`、
+    汇总含词条分布、稀有度多选过滤、支援命中、驾驶员词条反查、exclude、HTTP GET/POST）；
+  - `tests/js/team_support_buckets_smoke.js`（28 项：收藏口径、汇总、二级筛选与词条分布、
+    结果卡片直接勾选与生成、稀有度多选、禁用规则、分堆生成、查询走 GET + payload）。
+  - 实测：Python 224 项、JS 11 个冒烟文件全部通过；`node --check web/app.js` 通过。
 
 ---
 

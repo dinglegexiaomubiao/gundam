@@ -50,6 +50,15 @@ class TestSupportBucketHelpers(unittest.TestCase):
         self.assertFalse(_support_group_hits_unit(
             unit, [{"mode": "and", "tags": ["高达"], "series": [{"id": 99}]}]))
 
+    def test_rarity_where_支持单值与多值(self):
+        from src.webapp import _rarity_where
+
+        self.assertEqual(_rarity_where("u.rarity", "5"), ("u.rarity = ?", [5]))
+        self.assertEqual(
+            _rarity_where("u.rarity", "5,4"), ("u.rarity IN (?,?)", [5, 4])
+        )
+        self.assertEqual(_rarity_where("u.rarity", ""), ("", []))
+
 
 @unittest.skipUnless(_db_ready(), "本地库不存在，跳过支援分堆集成校验")
 class TestSupportBucketsIntegration(unittest.TestCase):
@@ -106,6 +115,29 @@ class TestSupportBucketsIntegration(unittest.TestCase):
         })
         self.assertNotIn(uid, [int(u["id"]) for u in got["units"]])
 
+    def test_稀有度多选_只返回指定稀有度(self):
+        r = api_support_buckets({
+            "limit": 100, "supporter_ids": [], "rarities": [4, 3],
+        })
+        self.assertTrue(r["units"])
+        got = {int(u["rarity"]) for u in r["units"]}
+        self.assertTrue(got <= {4, 3})
+        self.assertTrue(got & {4, 3})
+
+    def test_summary_含词条分布且计数与机体一致(self):
+        r = api_support_buckets({"limit": 20, "supporter_ids": []})
+        self.assertTrue(r["units"])
+        tags = r["summary"].get("tags")
+        self.assertTrue(tags)
+        counts = {}
+        for u in r["units"]:
+            for t in (u.get("tags") or []):
+                counts[t] = counts.get(t, 0) + 1
+        for item in tags:
+            self.assertIn(item["name"], counts)
+            self.assertEqual(item["count"], counts[item["name"]])
+        self.assertEqual(len(tags), len(counts))
+
 
 @unittest.skipUnless(_db_ready(), "本地库不存在，跳过支援分堆集成校验")
 class TestSupportBucketsHttp(unittest.TestCase):
@@ -144,6 +176,22 @@ class TestSupportBucketsHttp(unittest.TestCase):
             data = json.loads(resp.read().decode("utf-8"))
         self.assertTrue(data["ok"])
         self.assertLessEqual(len(data["units"]), 1)
+
+    def test_get_payload_支持稀有度多选(self):
+        import json
+        import urllib.parse
+        import urllib.request
+
+        body = {"limit": 20, "supporter_ids": [], "rarities": [5]}
+        url = (
+            f"http://127.0.0.1:{self.port}/api/team/support-buckets?payload="
+            + urllib.parse.quote(json.dumps(body))
+        )
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["units"])
+        self.assertTrue(all(int(u["rarity"]) == 5 for u in data["units"]))
 
     def test_post_仍然可用(self):
         import json
