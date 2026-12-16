@@ -517,6 +517,8 @@ function searchUnitsByCond(branches) {
 }
 
 function activateTab(name) {
+  if(name==="shelf") shelfPage();
+  if(name==="guide") guidePage();
   document.querySelectorAll("#tabs button").forEach((b) => {
     const isActive = b.dataset.tab === name;
     b.classList.toggle("active", isActive);
@@ -704,9 +706,9 @@ async function loadSummary() {
     ["技能/能力",    c.character_skill + c.character_ability],
   ];
   const kpiHtml = kpiDefs.map(({ key, label, value, expected, glyph }) => {
-    const rawPct = expected ? (value / expected) * 100 : Math.min(100, 60 + Math.random() * 20);
+    const rawPct = expected ? (value / expected) * 100 : 0;
     const pct = expected ? Math.round(rawPct) : null;
-    const seg = makeSegmentBar(expected ? rawPct : rawPct);
+    const seg = expected ? makeSegmentBar(rawPct) : "";
     return `
       <div class="kpi-card card-elevated" data-color="${key}">
         <div class="kpi-head">
@@ -744,7 +746,7 @@ async function loadSummary() {
     : `<div class="op-msg" id="ov-msg">当前没有数据，可通过「导入数据库」恢复，或点击「爬取数据」全量抓取。</div>`;
   const update = d.update_status || {};
   const updateLabel = { complete: "完整更新", partial: "部分更新", failed: "更新失败" }[update.state];
-  const updateFailures = update.failures || [];
+  const updateFailures = publicSite ? [] : update.failures || [];
   const updateInfo = `<div class="op-msg">
     <div>上次完整更新：${esc(d.last_complete_update_at || "暂无记录")}</div>
     ${updateLabel ? `<div>最近尝试：${esc(update.finished_at || "")}（${updateLabel}）</div>
@@ -756,10 +758,18 @@ async function loadSummary() {
   </div>`;
 
   $("#tab-overview").innerHTML = `
+    <div class="gg-tools">
+      <button class="cond-btn" data-go="guide">获取指南 · 开发图 / 关卡 / 补给</button>
+      <button class="cond-btn" data-go="shelf">我的收藏 · ${shelf.length}</button>
+      <button class="cond-btn" data-go="team">编队评分</button>
+      <button class="cond-btn" data-go="damage">伤害对比</button>
+      <a href="https://gn.playerallocationsystem.online/">模型资料站 ↗</a>
+    </div>
+    <div id="gg-recent"></div>
     <div class="overview-dashboard">
       <div class="overview-hero-title">
         <h3>指挥台概览</h3>
-        <span class="hero-caption">TERMINAL · v2.1 · COCKPIT MODE</span>
+        <span class="hero-caption">SD GUNDAM G GENERATION ETERNAL</span>
       </div>
 
       <!-- 左：2×2 KPI 大卡 -->
@@ -806,9 +816,29 @@ async function loadSummary() {
       </div>
     </div>`;
 
-  bindOverviewActions(d);
+  for(const el of document.querySelectorAll('#tab-overview [data-go],.kpi-card')){
+    const jump=()=>activateTab(el.dataset.go||el.dataset.color);
+    el.onclick=jump;
+    if(el.tagName==='DIV'){
+      el.tabIndex=0;el.setAttribute('role','button');
+      el.onkeydown=e=>{if(e.key==='Enter')jump();};
+    }
+  }
+  if(publicSite) document.querySelector('.op-panel h4').textContent='数据状态 · 每日 05:00 检查';
+  else bindOverviewActions(d);
+  api('/api/additions').then(data=>{
+    const panel=$('#gg-recent');
+    if(!panel || !data.rows)return;
+    panel.innerHTML='<h3>近期新增 · 对比 '+esc(data.since)+' 快照 · '+data.rows.length+' 条</h3>';
+    for(const x of data.rows){
+      const b=document.createElement('button');
+      b.className='cond-btn';b.textContent=names[x.kind]+' · '+x.name;
+      b.onclick=()=>visit(x.kind,x.id);panel.append(b);
+    }
+  }).catch(()=>{});
   updateHudDbStat(c);
   animateKpiCounters($("#tab-overview"));
+  if(publicSite)return;
   const [cst, sst] = await Promise.all([
     api("/api/crawl-status"),
     api("/api/sync-status"),
@@ -1488,6 +1518,7 @@ async function loadUnits(page = state.units.page) {
         ${statCellBar(u.en_f, "en")}${statCellBar(u.mov, "movement")}
       </div>`).join("")
     : '<div class="empty">没有匹配的机体（当前已抓取详情有限）</div>';
+  starRows("#unit-list","units",d.items);
   $("#unit-list").querySelectorAll(".list-row").forEach((r) =>
     r.addEventListener("click", () => openUnit(r.dataset.id)));
   pager("unit", d.total, s.page, s.size, loadUnits);
@@ -2354,6 +2385,7 @@ async function loadCharacters(page = state.characters.page) {
         <span class="num">${esc(c.support_label || "")}</span>
       </div>`).join("")
     : '<div class="empty">没有匹配的驾驶员</div>';
+  starRows("#char-list","characters",d.items);
   $("#char-list").querySelectorAll(".list-row").forEach((r) =>
     r.addEventListener("click", () => openCharacter(r.dataset.id)));
   pager("char", d.total, s.page, s.size, loadCharacters);
@@ -3036,6 +3068,7 @@ async function loadSupporters(page = state.supporters.page) {
         <span>${route[x.acquisition_route] ?? x.acquisition_route}</span>
       </div>`).join("")
     : '<div class="empty">暂无支援角色</div>';
+  starRows("#sup-list","supporters",d.items);
   $("#sup-list").querySelectorAll(".list-row").forEach((r) =>
     r.addEventListener("click", () => openSupporter(r.dataset.id)));
   pager("sup", d.total, s.page, s.size, loadSupporters);
@@ -4083,9 +4116,11 @@ $("#d-calc").addEventListener("click", async () => {
   const hits = d.hits || [];
   const first = hits[0];
   const totalDmg = hits.reduce((s, h) => s + h.damage, 0);
+  if(first) window.ggCurrent={first:first.damage,total:totalDmg};
   const avgDmg = hits.length ? Math.round(totalDmg / hits.length) : 0;
   const finalDef = hits.length ? hits[hits.length - 1].defense : 0;
   $("#d-result-body").innerHTML = hits.length ? `
+    <div class="gg-tools"><button class="cond-btn" id="gg-base">设为对照组</button><span id="gg-diff">${window.ggBase ? '较对照组 · 首击 '+(first.damage-window.ggBase.first).toLocaleString('zh-CN',{signDisplay:'always'})+' · 总伤害 '+(totalDmg-window.ggBase.total).toLocaleString('zh-CN',{signDisplay:'always'}) : '设置对照组后，修改参数再计算'}</span></div>
     ${first ? `<div class="damage-final">本次攻击伤害 <b>${first.damage}</b></div>
     <div class="remain-hp">防御方剩余 HP：<b>${first.hp}</b>（${first.hp_pct}%）</div>` : ""}
     <div class="sim-summary">
@@ -5494,6 +5529,7 @@ function saveTeamState() {
       bench: teamState.bench, customEnemy: teamState.customEnemy, teams: teamState.teams,
     }));
   } catch (_) {}
+  if(publicSite)return;
   // 同步到后端（fire-and-forget，失败忽略，不阻塞 UI）
   try {
     (teamState.teams || []).forEach((t) => {
@@ -5542,7 +5578,7 @@ function loadTeamState() {
     }
   } catch (_) {}
   // 异步从后端拉取（后端优先）；后端为空则把本地现有队伍迁移上去
-  fetchTeamFromServer();
+  if(!publicSite) fetchTeamFromServer();
 }
 
 function teamLsFlag(key) {
@@ -5615,17 +5651,17 @@ async function computeTeam(teamId) {
   const team = teamState.teams.find((t) => t.id === teamId);
   if (!team) return;
   const body = Object.assign({}, teamBenchConfig(team), {
-    supporter_id: team.supporter ? team.supporter.id : null,
+    supporter_id: team.supporter ? Number(team.supporter.id) : null,
     break_step: team.breakStep,
-    pairs: collectTeamPairs(team),
+    pairs: collectTeamPairs(team).map(p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,Number(v)]))),
   });
   try {
-    const r = await apiPost("/api/team/score", body);
+    const r = await api("/api/team/preview?data="+encodeURIComponent(JSON.stringify(body)));
     if (r && r.ok) {
       teamResults[teamId] = r;
       renderTeam();
     }
-  } catch (_) {}
+  } catch (_) { announceLive("评分暂时不可用，请检查编队并重试"); }
 }
 
 function renderTeam() {
@@ -6013,7 +6049,7 @@ function onTeamListClick(e) {
       btn.disabled = true;
       // 必须先调用删除接口：saveTeamState() 只是 upsert（写入当前列表），
       // 不会删除后端已有的行 —— 否则刷新时会被后端数据原样复原。
-      apiPost("/api/team/delete", { team_id: tid })
+      (publicSite ? Promise.resolve({ok:true}) : apiPost("/api/team/delete", { team_id: tid }))
         .then((res) => {
           teamState.teams = teamState.teams.filter((t) => t.id !== tid);
           delete teamResults[tid];
@@ -6317,6 +6353,12 @@ function initMapping() {
 }
 
 /* ---------- 启动 ---------- */
+document.addEventListener('click',e=>{
+  if(e.target.id==='gg-base'){
+    window.ggBase=window.ggCurrent;
+    $('#gg-diff').textContent='对照组 · 首击 '+ggBase.first+' · 总伤害 '+ggBase.total;
+  }
+});
 initFilterControls();
 initColumnResize();
 initPairing();

@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
+from contextlib import closing
 import mimetypes
 import sqlite3
 import threading
@@ -1402,6 +1404,50 @@ def _expected_counts() -> dict:
 
     _EXPECTED_BASELINE["key"], _EXPECTED_BASELINE["value"] = key, dict(out)
     return out
+
+
+def recent_additions():
+    """Last identifiable additions, measured against the oldest retained snapshot."""
+    from .maintain import BACKUP_DIR
+    backups = sorted(BACKUP_DIR.glob("gundam_*.db"))
+    if not backups or not config.DB_PATH.exists():
+        return {}
+    try:
+        with closing(dbutil.connect_ro(backups[0])) as old, closing(_conn()) as live:
+            rows = []
+            for table, kind in (("unit", "units"), ("character", "characters"), ("supporter", "supporters")):
+                known = {r[0] for r in old.execute(f"SELECT id FROM {table}")}
+                if known:
+                    rows.extend({"kind": kind, "id": str(i), "name": name}
+                                for i, name in live.execute(f"SELECT id,name FROM {table} ORDER BY id DESC")
+                                if i not in known)
+            return {"since": backups[0].stem[7:15], "rows": rows}
+    except (OSError, sqlite3.Error):
+        return {}
+
+
+@lru_cache(maxsize=1)
+def guide_index():
+    """Only expose named acquisition sources. Cron restarts the service after updates."""
+    result = {}
+    for file in (config.RAW_DIR / "unit").glob("*.json"):
+        if not file.stem.isdigit():
+            continue
+        try:
+            unit = json.loads(file.read_text(encoding="utf-8"))
+            sources = []
+            for item in unit.get("get") or []:
+                for kind, value in (("开发图", item.get("dev_diagram")),
+                                    ("关卡", item.get("scenario")),
+                                    ("补给", (item.get("gacha_entry") or {}).get("gacha"))):
+                    label = value and (value.get("name") or value.get("title"))
+                    if label and [kind, label] not in sources:
+                        sources.append([kind, label])
+            if sources:
+                result[file.stem] = {"name": unit["name"], "sources": sources}
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            continue
+    return result
 
 
 def api_summary() -> dict:
@@ -4607,6 +4653,40 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _handle_api(self, path: str, q: dict):
+        if path == "/api/team/preview":
+            try:
+                raw = q.get("data", [""])[0]
+                if len(raw) > 3000:
+                    raise ValueError()
+                data = json.loads(raw)
+                pairs = data["pairs"]
+                if not isinstance(pairs, list) or not 1 <= len(pairs) <= 5:
+                    raise ValueError()
+                for p in pairs:
+                    for k in ("unit_id", "pilot_id", "weapon_id", "star"):
+                        if type(p[k]) is not int or not 0 <= p[k] <= 10**18:
+                            raise ValueError()
+                    if p["star"] > 3:
+                        raise ValueError()
+                supporter = data.get("supporter_id")
+                if supporter is not None and (type(supporter) is not int or not 0 < supporter <= 10**18):
+                    raise ValueError()
+                step = data.get("break_step", 3)
+                enemy = data.get("custom_enemy") or {}
+                if type(step) is not int or not 0 <= step <= 10 or not isinstance(enemy, dict):
+                    raise ValueError()
+                for value in enemy.values():
+                    if type(value) not in (int, float) or not 0 <= value <= 10000000:
+                        raise ValueError()
+                result = pairing.team_score(pairs, supporter_id=supporter, break_step=step,
+                                            bench=str(data.get("bench", "low")), custom_enemy=enemy)
+            except (TypeError, ValueError, KeyError, OverflowError):
+                return self._send_json({"error": "请检查编队参数"}, 400)
+            return self._send_json(result)
+        if path == "/api/additions":
+            return self._send_json(recent_additions())
+        if path == "/api/guide":
+            return self._send_json(guide_index())
         if path == "/api/summary":
             return self._send_json(api_summary())
         if path == "/api/crawl-status":

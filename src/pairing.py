@@ -2434,7 +2434,7 @@ def team_score(pairs, supporter_id=None, break_step=3, bench="low",
         except (TypeError, ValueError):
             unit_id = 0
         try:
-            star = int(p.get("star") or 3)
+            star = int(p.get("star", 3))
         except (TypeError, ValueError):
             star = 3
         try:

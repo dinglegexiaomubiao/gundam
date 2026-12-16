@@ -2401,3 +2401,20 @@ nav button.active::after {
 .ts-syn.counted { color: #9fe8c8; }
 .ts-syn.potential { color: var(--text); }
 .ts-syn.impossible { color: var(--muted); opacity: .55; }
+
+.public-site :is(.op-actions,.unit-edit-btns,.char-edit-btns,.map-edit,.map-clear){display:none!important}
+.gg-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:12px 0 18px}
+.gg-tools input{flex:1;min-width:160px}
+.gg-tools a{color:#83d6ff;margin-left:auto}
+.gg-star{color:#ffc857;background:transparent;border:0;font-size:18px;cursor:pointer;padding:0 6px}
+.gg-scroll{overflow:auto}
+.gg-scroll table{min-width:540px;width:100%}
+.gg-scroll td,.gg-scroll th{padding:10px;text-align:left;border-bottom:1px solid var(--line)}
+#gg-groups details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:8px 0}
+#gg-groups summary,.kpi-card{cursor:pointer}
+#gg-groups button{margin-top:10px}
+#tabs{overflow-x:auto}
+#tabs button{flex-shrink:0}
+@media(max-width:700px){.gg-tools>*{max-width:100%}.gg-tools a{margin-left:0}.gg-star{min-width:30px}}
+
+#gg-recent{max-height:220px;overflow:auto;margin-bottom:12px}#gg-recent button{margin:3px}
