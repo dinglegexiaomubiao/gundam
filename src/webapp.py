@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import hmac
 import json
+import os
 from collections import Counter
 from functools import lru_cache
 from contextlib import closing
@@ -4853,6 +4855,49 @@ def _validate_sqlite_db(path: Path) -> bool:
         return False
 
 
+# 需要写入口令的 POST 接口（公开站点只读；配置 GGET_WRITE_TOKEN 后凭口令放行）
+WRITE_POST_PATHS = frozenset({
+    "/api/crawl",
+    "/api/sync",
+    "/api/refetch-unit-apply",
+    "/api/refetch-char-apply",
+    "/api/unit-edit",
+    "/api/char-edit",
+    "/api/char-sync",
+    "/api/unit-sync",
+    "/api/import",
+    "/api/team/save",
+    "/api/team/delete",
+    "/api/team/config",
+    "/api/unit-pilot/edit",
+})
+
+
+def _write_token() -> str:
+    return (os.environ.get("GGET_WRITE_TOKEN") or "").strip()
+
+
+def _check_write_auth(headers) -> tuple[bool, str]:
+    """校验写入口令：请求头 X-GGET-Token 或 Authorization: Bearer <token>。"""
+    expected = _write_token()
+    if not expected:
+        return False, "写接口未配置口令（服务端需设置 GGET_WRITE_TOKEN）"
+    got = ""
+    try:
+        got = (headers.get("X-GGET-Token") or "").strip()
+        if not got:
+            auth = headers.get("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                got = auth[7:].strip()
+    except Exception:
+        got = ""
+    if not got:
+        return False, "缺少写入口令（请求头 X-GGET-Token）"
+    if not hmac.compare_digest(got, expected):
+        return False, "写入口令不正确"
+    return True, ""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "GundamDB/0.1"
 
@@ -4921,6 +4966,12 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _handle_api(self, path: str, q: dict):
+        if path == "/api/write-auth":
+            ok, err = _check_write_auth(self.headers)
+            return self._send_json(
+                {"ok": ok, "error": "" if ok else err, "auth_required": True},
+                200 if ok else 401,
+            )
         if path == "/api/team/preview":
             try:
                 raw = q.get("data", [""])[0]
@@ -5233,6 +5284,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _require_write(self) -> bool:
+        ok, err = _check_write_auth(self.headers)
+        if not ok:
+            self._send_json(
+                {"ok": False, "error": err, "auth_required": True}, 401
+            )
+            return False
+        return True
+
     def do_GET(self):
         parsed = urlparse(self.path)
         try:
@@ -5249,6 +5309,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             api_path = self.path.split("?")[0]
+            if api_path in WRITE_POST_PATHS and not self._require_write():
+                return
             if api_path == "/api/team/support-buckets":
                 length = int(self.headers.get("Content-Length") or 0)
                 body: dict = {}

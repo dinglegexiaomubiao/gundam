@@ -6,6 +6,19 @@ function readShelf(){
   catch { return []; }
 }
 let shelf=readShelf();
+// 收藏计划记忆：取消收藏/移除后再收藏时恢复之前的计划（否则会退回「想要」，
+// 导致已拥有/培养中/已毕业的支援角色在「按支援分堆组队」里消失）
+const shelfPlanKey='gget.shelf.plan.v1';
+function readPlanMem(){
+  try{const m=JSON.parse(localStorage.getItem(shelfPlanKey));return m&&typeof m==='object'?m:{};}catch{return {};}
+}
+let planMem=readPlanMem();
+const planKeyOf=(kind,id)=>kind+':'+String(id);
+function rememberPlan(kind,id,plan){
+  if(!plan)return;
+  planMem[planKeyOf(kind,id)]=plan;
+  try{localStorage.setItem(shelfPlanKey,JSON.stringify(planMem));}catch{}
+}
 let guides;
 const guideData=()=>guides ||= api('/api/guide').catch(e=>{guides=null;throw e});
 const names={units:'机体',characters:'驾驶员',supporters:'支援角色'};
@@ -33,8 +46,11 @@ function shelfPage(){
     const btn=tr.querySelector('[data-open]');
     const x=shelf.find(s=>String(s.id)===btn.dataset.open && names[s.kind]===tr.closest('.gg-scroll').previousElementSibling.textContent.split(' · ')[0]);
     btn.onclick=()=>visit(x.kind,x.id);
-    tr.querySelector('select').onchange=e=>writeShelf(shelf.map(s=>s.kind===x.kind&&s.id===x.id?{...s,plan:e.target.value}:s));
-    tr.lastElementChild.firstChild.onclick=()=>{writeShelf(shelf.filter(s=>s.kind!==x.kind||s.id!==x.id));shelfPage();};
+    tr.querySelector('select').onchange=e=>{rememberPlan(x.kind,x.id,e.target.value);writeShelf(shelf.map(s=>s.kind===x.kind&&s.id===x.id?{...s,plan:e.target.value}:s));};
+    tr.lastElementChild.firstChild.onclick=()=>{
+      shelf.filter(s=>s.kind===x.kind&&s.id===x.id).forEach(s=>rememberPlan(s.kind,s.id,s.plan));
+      writeShelf(shelf.filter(s=>s.kind!==x.kind||s.id!==x.id));shelfPage();
+    };
   });
   $('#s-export').onclick=()=>{
     const a=document.createElement('a');
@@ -62,9 +78,14 @@ function starRows(selector,kind,rows){
     paint();
     btn.onclick=e=>{
       e.stopPropagation();
-      const entry={kind,id:x.id,name:x.name,form:state[kind].form||'默认',plan:'想要'};
+      const remembered=planMem[planKeyOf(kind,x.id)]||'想要';
+      const entry={kind,id:x.id,name:x.name,form:state[kind].form||'默认',plan:remembered};
       for(const k in metrics) if(x[k]!=null) entry[k]=x[k];
-      writeShelf(shelf.some(match)?shelf.filter(s=>!match(s)):[...shelf,entry]);paint();
+      if(shelf.some(match)){
+        shelf.filter(match).forEach(s=>rememberPlan(s.kind,s.id,s.plan));
+        writeShelf(shelf.filter(s=>!match(s)));
+      }else writeShelf([...shelf,entry]);
+      paint();
     };
     row.querySelector('.name').prepend(btn);
   });

@@ -175,13 +175,36 @@ async function api(path) {
   return r.json();
 }
 
+const WRITE_TOKEN_KEY = "gget.write.token";
+function writeToken() {
+  try { return (localStorage.getItem(WRITE_TOKEN_KEY) || "").trim(); } catch (_) { return ""; }
+}
+function setWriteToken(v) {
+  try {
+    if (v) localStorage.setItem(WRITE_TOKEN_KEY, v);
+    else localStorage.removeItem(WRITE_TOKEN_KEY);
+  } catch (_) {}
+}
+
 async function apiPost(path, body) {
+  const headers = { "Content-Type": "application/json" };
+  const token = writeToken();
+  if (token) headers["X-GGET-Token"] = token;
   const r = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body || {}),
   });
-  if (!r.ok) throw new Error(`API ${r.status}`);
+  if (!r.ok) {
+    let msg = `API ${r.status}`;
+    try {
+      const d = await r.json();
+      if (d && d.error) msg = d.error;
+    } catch (_) {}
+    const err = new Error(msg);
+    err.status = r.status;
+    throw err;
+  }
   return r.json();
 }
 
@@ -764,6 +787,7 @@ async function loadSummary() {
       <button class="cond-btn" data-go="shelf">我的收藏 · ${shelf.length}</button>
       <button class="cond-btn" data-go="team">编队评分</button>
       <button class="cond-btn" data-go="damage">伤害对比</button>
+      <button class="cond-btn" id="ov-write-token" title="设置写入口令（用于在公网保存队伍 / 编辑等写操作）">写入口令：未设置</button>
       <a href="https://gn.playerallocationsystem.online/">模型资料站 ↗</a>
     </div>
     <div id="gg-recent"></div>
@@ -827,6 +851,7 @@ async function loadSummary() {
   }
   if(publicSite) document.querySelector('.op-panel h4').textContent='数据状态 · 每日 05:00 检查';
   else bindOverviewActions(d);
+  bindOverviewWriteToken();
   api('/api/additions').then(data=>{
     const panel=$('#gg-recent');
     if(!panel || !data.rows)return;
@@ -860,6 +885,38 @@ function disableOverviewButtons(disabled) {
       const b = $(sel);
       if (b) b.disabled = disabled;
     });
+}
+
+function bindOverviewWriteToken() {
+  const btn = $("#ov-write-token");
+  if (!btn) return;
+  const paint = () => {
+    const has = !!writeToken();
+    btn.textContent = has ? "写入口令：已设置" : "写入口令：未设置";
+    btn.classList.toggle("active", has);
+  };
+  paint();
+  btn.addEventListener("click", async () => {
+    const cur = writeToken();
+    const v = prompt("请输入写入口令（用于公网保存队伍 / 编辑等写操作；留空表示清除）：", cur);
+    if (v === null) return;
+    const token = v.trim();
+    if (!token) { setWriteToken(""); paint(); return; }
+    try {
+      const r = await fetch("/api/write-auth", { headers: { "X-GGET-Token": token } });
+      if (!r.ok) {
+        let msg = "写入口令无效";
+        try { const d = await r.json(); if (d && d.error) msg = d.error; } catch (_) {}
+        alert(msg);
+        return;
+      }
+      setWriteToken(token);
+      paint();
+      if (confirm("写入口令已验证并保存。是否重新加载页面以从服务器同步队伍？")) location.reload();
+    } catch (e) {
+      alert("校验写入口令失败：" + (e.message || e));
+    }
+  });
 }
 
 function bindOverviewActions(d) {
@@ -5838,7 +5895,7 @@ function saveTeamState() {
       bench: teamState.bench, customEnemy: teamState.customEnemy, teams: teamState.teams,
     }));
   } catch (_) {}
-  if(publicSite)return;
+  if(publicSite && !writeToken())return;
   // 同步到后端（fire-and-forget，失败忽略，不阻塞 UI）
   try {
     (teamState.teams || []).forEach((t) => {
@@ -5887,7 +5944,7 @@ function loadTeamState() {
     }
   } catch (_) {}
   // 异步从后端拉取（后端优先）；后端为空则把本地现有队伍迁移上去
-  if(!publicSite) fetchTeamFromServer();
+  if(!publicSite || writeToken()) fetchTeamFromServer();
 }
 
 function teamLsFlag(key) {
@@ -6358,7 +6415,7 @@ function onTeamListClick(e) {
       btn.disabled = true;
       // 必须先调用删除接口：saveTeamState() 只是 upsert（写入当前列表），
       // 不会删除后端已有的行 —— 否则刷新时会被后端数据原样复原。
-      (publicSite ? Promise.resolve({ok:true}) : apiPost("/api/team/delete", { team_id: tid }))
+      ((publicSite && !writeToken()) ? Promise.resolve({ok:true}) : apiPost("/api/team/delete", { team_id: tid }))
         .then((res) => {
           teamState.teams = teamState.teams.filter((t) => t.id !== tid);
           delete teamResults[tid];
@@ -6490,9 +6547,42 @@ function updateTeamConflictHint() {
 
 /* ---------- 组队：按已拥有支援角色分堆选机体 ---------- */
 
+function sbShelfSupporters() {
+  // 每次从 localStorage 重新读取，避免多标签页/收藏页改动后内存里的 shelf 过期；
+  // 读取失败时回退到全局 shelf。
+  let rows = null;
+  try {
+    const raw = localStorage.getItem("gget.shelf.v1");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) rows = parsed;
+    }
+  } catch (_) {}
+  if (!rows) rows = (typeof shelf !== "undefined" && Array.isArray(shelf)) ? shelf : [];
+  return rows.filter((x) => x && x.kind === "supporters");
+}
+
 function sbOwnedSupporters() {
-  const rows = (typeof shelf !== "undefined" && Array.isArray(shelf)) ? shelf : [];
-  return rows.filter((x) => x && x.kind === "supporters" && SB_OWNED_PLANS.has(x.plan || "想要"));
+  return sbShelfSupporters().filter((x) => SB_OWNED_PLANS.has(x.plan || "想要"));
+}
+
+/* 说明为什么某位收藏的支援角色没有进入分堆（计划不符 / 已被现有队伍占用） */
+function sbOwnedHint(owned, occupied, notOwned) {
+  const names = (rows) => rows.slice(0, 4).map((x) => x.name || x.id).join("、") +
+    (rows.length > 4 ? ` 等 ${rows.length} 位` : "");
+  if (!owned.length) {
+    if (occupied.length) {
+      return `收藏中的已拥有支援角色都已被现有队伍占用，暂不可分堆：${names(occupied)}。移除占用这些支援角色的队伍后即可重新分堆。`;
+    }
+    if (notOwned.length) {
+      return `收藏了 ${notOwned.length} 位支援角色（${names(notOwned)}），但计划均为「想要」。请到「我的收藏」把计划改为「已拥有 / 培养中 / 已毕业」后再分堆。`;
+    }
+    return "还没有收藏支援角色。请先在支援角色列表点 ☆ 收藏，并在「我的收藏」把计划设为「已拥有 / 培养中 / 已毕业」。";
+  }
+  const parts = [`将按 ${owned.length} 位已拥有支援角色分堆`];
+  if (occupied.length) parts.push(`另有 ${occupied.length} 位已拥有支援角色已被现有队伍占用（${names(occupied)}），未列出`);
+  if (notOwned.length) parts.push(`另有 ${notOwned.length} 位收藏支援角色计划为「想要」（${names(notOwned)}），未纳入分堆`);
+  return parts.join("；") + "。";
 }
 
 function sbExistingSupporterIds() {
@@ -6749,7 +6839,7 @@ function renderSbBuckets() {
   const shown = new Set(sbFilteredUnits().map((u) => String(u.id)));
   const used = sbExistingUnitIds();
   if (!sbState.buckets.length) {
-    box.innerHTML = '<div class="empty">没有可用的已拥有支援角色。请先在「我的收藏」里把支援角色标记为已拥有 / 培养中 / 已毕业。</div>';
+    box.innerHTML = '<div class="empty">当前没有可分堆的支援角色，请查看上方说明。</div>';
     return;
   }
   box.innerHTML = sbState.buckets.map((b) => {
@@ -6830,7 +6920,15 @@ async function runSupportBucketQuery() {
   if (msg) msg.textContent = "正在筛选…";
   if (btn) btn.disabled = true;
   try {
-    const owned = sbOwnedSupporters().filter((s) => !sbExistingSupporterIds().has(String(s.id)));
+    const allFav = sbShelfSupporters();
+    const ownedAll = sbOwnedSupporters();
+    const usedSupporters = sbExistingSupporterIds();
+    const owned = ownedAll.filter((s) => !usedSupporters.has(String(s.id)));
+    const occupied = ownedAll.filter((s) => usedSupporters.has(String(s.id)));
+    const notOwned = allFav.filter((s) => !SB_OWNED_PLANS.has(s.plan || "想要"));
+    const ownedHint = sbOwnedHint(owned, occupied, notOwned);
+    const infoBox = $("#sb-owned-info");
+    if (infoBox) infoBox.textContent = ownedHint;
     const body = {
       q: $("#sb-q")?.value || "",
       rarities: sbState.rarities || [],
@@ -6880,7 +6978,7 @@ async function runSupportBucketQuery() {
     renderSbBuckets();
     if (msg) msg.textContent = owned.length
       ? `已按 ${owned.length} 位已拥有支援角色分堆`
-      : "未找到已拥有 / 培养中 / 已毕业的收藏支援角色，分堆为空";
+      : ownedHint;
   } catch (e) {
     if (msg) msg.textContent = `筛选失败：${e.message || e}`;
   } finally {

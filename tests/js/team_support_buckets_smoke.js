@@ -7,7 +7,8 @@
  *  - 筛选结果汇总显示类型 / 伤害类型 / 武器特效，且二级筛选生效；
  *  - 分堆列表禁用已被现有队伍占用、或已在其他堆中选中的机体；
  *  - 多选后可生成独立队伍草稿：支援 + 机体 + 武器 + 原作驾驶员，并发出保存请求；
- *  - ① 稀有度多选、② 结果内稀有度/词条分布筛选、结果卡片直接勾选并生成队伍草稿。
+ *  - ① 稀有度多选、② 结果内稀有度/词条分布筛选、结果卡片直接勾选并生成队伍草稿；
+ *  - 收藏支援角色缺失原因提示、localStorage 实时读取、写入口令请求头。
  * 退出码 0 = 全部通过。
  */
 const fs = require('fs');
@@ -84,7 +85,7 @@ sandbox.fetch = function (url, opts) {
   const method = (opts && opts.method) || 'GET';
   let body = null;
   try { body = opts && opts.body ? JSON.parse(opts.body) : null; } catch (_) {}
-  sandbox.__calls.push({ url: u, method, body });
+  sandbox.__calls.push({ url: u, method, body, headers: (opts && opts.headers) || {} });
   if (!sandbox.__armed) return new Promise(() => {});
   let payload = { ok: true, items: [], teams: [], total: 0 };
   if (u.indexOf('/api/canonical') === 0) {
@@ -237,6 +238,31 @@ const TESTS = `(async () => {
   o.pickedTeamWeapons = pickedTeam.slots.filter((s) => s.weapon).map((s) => s.weapon.id).join(',');
   o.pickedCleared = sbState.picked.size === 0;
   o.pickedSaved = __calls.filter((c) => c.url.indexOf('/api/team/save') === 0).length >= 3;
+
+  // ---- 收藏支援角色找不到的原因提示 / 实时读取 localStorage ----
+  o.hintOccupied = sbOwnedHint([], [{ name: '占用支援' }], []);
+  o.hintWanted = sbOwnedHint([], [], [{ name: '想要支援' }]);
+  o.hintMixed = sbOwnedHint([{ name: '可用支援' }], [{ name: '占用支援' }], [{ name: '想要支援' }]);
+  localStorage.setItem('gget.shelf.v1', JSON.stringify([
+    { kind: 'supporters', id: 777, name: '新支援', plan: '已拥有' },
+    { kind: 'supporters', id: 778, name: '想要支援', plan: '想要' },
+  ]));
+  o.freshOwned = sbOwnedSupporters().map((x) => x.id).join(',');
+  o.freshAll = sbShelfSupporters().map((x) => x.id).join(',');
+  localStorage.removeItem('gget.shelf.v1');
+  o.fallbackOwned = sbOwnedSupporters().map((x) => x.id).join(',');
+
+  // ---- 写入口令：apiPost 自动带 X-GGET-Token ----
+  __armed = true;
+  setWriteToken('tok-123');
+  await apiPost('/api/auth-probe', { a: 1 });
+  const withTok = __calls.filter((c) => c.url === '/api/auth-probe').pop();
+  o.tokenHeader = withTok && withTok.headers && withTok.headers['X-GGET-Token'];
+  setWriteToken('');
+  await apiPost('/api/auth-probe', { a: 2 });
+  const noTok = __calls.filter((c) => c.url === '/api/auth-probe').pop();
+  o.noTokenHeader = !(noTok && noTok.headers && noTok.headers['X-GGET-Token']);
+  __armed = false;
   return o;
 })()`;
 
@@ -273,6 +299,13 @@ ctx.__outPromise.then((o) => {
     ['② 已选数量提示正确', o.pickedBar === '已选 2 / 5 台'],
     ['② 直接勾选可生成队伍草稿', o.pickedTeamUnits === '5,6' && o.pickedTeamWeapons === '50,60'],
     ['② 生成后清空已选并保存', o.pickedCleared === true && o.pickedSaved === true],
+    ['提示：已拥有但被队伍占用', String(o.hintOccupied).includes('占用') && String(o.hintOccupied).includes('占用支援')],
+    ['提示：收藏计划为想要未纳入', String(o.hintWanted).includes('想要') && String(o.hintWanted).includes('我的收藏')],
+    ['提示：同时说明占用与想要', String(o.hintMixed).includes('占用支援') && String(o.hintMixed).includes('想要支援')],
+    ['从 localStorage 实时读取收藏支援', o.freshOwned === '777' && o.freshAll === '777,778'],
+    ['无 localStorage 时回退全局 shelf', o.fallbackOwned === '100,200,300'],
+    ['apiPost 自动带写入口令头', o.tokenHeader === 'tok-123'],
+    ['未设置口令时不带口令头', o.noTokenHeader === true],
   ];
   let bad = 0;
   for (const [name, ok] of checks) {

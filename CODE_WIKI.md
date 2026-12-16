@@ -1371,6 +1371,39 @@ SSP（Super SP）是部分机体在 SP 之上的最终形态，属性与技能�
     结果卡片直接勾选与生成、稀有度多选、禁用规则、分堆生成、查询走 GET + payload）。
   - 实测：Python 224 项、JS 11 个冒烟文件全部通过；`node --check web/app.js` 通过。
 
+### 10.17 收藏移除/重新收藏丢失「计划」与分堆提示
+
+用户反馈：收藏机体与支援角色后移除过收藏，组队在「按支援分堆组队」里找不到收藏的支援角色。
+
+- **原因 1（已修）**：`starRows` 重新收藏时固定写 `plan: '想要'`，而分堆只取
+  「已拥有 / 培养中 / 已毕业」。移除后重新收藏会丢失原计划，从而从分堆消失。
+  - `guide.js` 新增 `gget.shelf.plan.v1` 计划记忆：取消收藏 / 收藏页移除 / 修改计划时
+    记录 `kind:id -> plan`，重新收藏恢复原计划。
+- **原因 2（已改善）**：分堆来源会排除已被现有队伍占用的支援角色；
+  收藏计划为「想要」的也不会纳入，此前界面只提示“未找到收藏支援角色”，没有说明原因。
+  - `app.js` 新增 `sbShelfSupporters()`：每次直接读 `gget.shelf.v1`，避免多标签页/收藏页改动后
+    内存 `shelf` 过期；`sbOwnedHint()` 在弹窗 `#sb-owned-info` 与底部消息里说明：
+    哪些已拥有支援角色被现有队伍占用、哪些收藏支援角色计划为「想要」需要改计划。
+- 测试：`tests/js/team_support_buckets_smoke.js` 补充提示、实时读取、口令头校验（共 35 项）。
+
+### 10.18 写接口口令鉴权与公网 POST 放行
+
+- **后端**（`src/webapp.py`）：
+  - 新增 `WRITE_POST_PATHS`（crawl / sync / import / refetch-*-apply / unit-edit / char-edit /
+    unit-sync / char-sync / unit-pilot/edit / team/save|delete|config）与 `_check_write_auth`：
+    校验 `X-GGET-Token` 或 `Authorization: Bearer`，与服务器 `.env` 的 `GGET_WRITE_TOKEN`
+    做常量时间比较（`hmac.compare_digest`）；未配置口令 / 缺失 / 错误一律 401。
+  - `do_POST` 在读取请求体前统一鉴权；只读计算接口（`/api/team/support-buckets`、
+    `/api/team/score`）不要求口令。新增 `GET /api/write-auth` 用于网页校验口令。
+- **nginx**（`deploy/nginx-gget.conf`）：仅放行上述写接口的 POST（`limit_except GET POST`），
+  其余仍 405；`/api/import` 单独放宽 `client_max_body_size 128m`；`/api/export` 保持 405。
+- **前端**（`web/app.js`）：`apiPost` 自动附带 `X-GGET-Token`（localStorage `gget.write.token`）；
+  概览页新增「写入口令」按钮（验证并保存口令）；设置口令后公开站点队伍会同步到服务器
+  （`saveTeamState` / `loadTeamState` / 删除队伍不再跳过）。
+- **测试**：`tests/test_write_auth.py` 10 项（口令校验、401/200、Bearer、只读计算免鉴权、
+  `/api/write-auth`）；全量 Python 234 项通过。
+
+
 ---
 
 ## 11. 故障排查与维护
