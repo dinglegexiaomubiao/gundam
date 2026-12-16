@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from functools import lru_cache
 from contextlib import closing
 import mimetypes
@@ -1709,8 +1710,8 @@ def api_picker(kind: str, q: str, source: str, rarity: str, type_: str,
                            u.max_attack, u.max_defense, u.max_hp,
                            u.sp_max_attack, u.sp_max_defense, u.sp_max_hp,
                            u.ssp_max_attack, u.ssp_max_defense, u.ssp_max_hp,
-                           u.tags, s.name AS series_name, u.stat_bonuses,
-                           u.conditional_bonuses
+                           u.tags, u.series_id, u.series_ids, s.name AS series_name,
+                           u.stat_bonuses, u.conditional_bonuses
                     FROM unit u LEFT JOIN series s ON s.id = u.series_id {w}
                     ORDER BY u.rarity DESC, u.id""",
                 args,
@@ -1718,6 +1719,9 @@ def api_picker(kind: str, q: str, source: str, rarity: str, type_: str,
             for r in items:
                 r["source"] = "library"
                 r["tags"] = _json_list(r.get("tags"))
+                r["series_ids"] = _json_list(r.get("series_ids"))
+                if not r["series_ids"] and r.get("series_id"):
+                    r["series_ids"] = [int(r["series_id"])]
                 r["role_label"] = ROLE_NAMES.get(r.get("role"), "—")
                 bonuses = _json_dict(r.pop("stat_bonuses", None))
                 use, cond_pct = _unit_form_choice(r, form, full_cond)
@@ -3098,6 +3102,245 @@ def api_team_config(payload: dict) -> dict:
     except Exception as exc:
         sync_msg = f"云端同步失败：{exc}"
     return {"ok": True, "synced": synced, "sync_message": sync_msg}
+
+
+# ---------- 组队：按已拥有支援角色分堆选机体 ----------
+
+
+def _bucket_csv(value) -> str:
+    """把 list/tuple/set 或逗号串统一成逗号串，供既有筛选函数复用。"""
+    if isinstance(value, (list, tuple, set)):
+        return ",".join(str(x) for x in value if x not in (None, ""))
+    return str(value or "").strip()
+
+
+def _bucket_int(value, default=0) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _effect_base(name) -> str:
+    """去掉等级尾缀，便于把 LV3/LV4 的同一种特效合并统计。"""
+    return re.sub(r"\s*LV\d+\s*$", "", str(name or "")).strip()
+
+
+def _support_group_hits_unit(unit: dict, groups: list[dict]) -> bool:
+    """判断一台机体是否满足支援角色的某个队长技能条件分支。"""
+    if not groups:
+        return True
+    unit_tags = set(unit.get("tags") or [])
+    unit_series = {
+        _bucket_int(x) for x in (unit.get("series_ids") or [])
+        if str(x).strip().isdigit()
+    }
+    for group in groups:
+        want_tags = {t for t in (group.get("tags") or []) if t}
+        want_series = {
+            _bucket_int(s.get("id"))
+            for s in (group.get("series") or [])
+            if str(s.get("id") or "").strip().isdigit()
+        }
+        if not want_tags and not want_series:
+            return True
+        mode = group.get("mode") or "single"
+        if mode == "and":
+            tag_ok = not want_tags or want_tags <= unit_tags
+            series_ok = not want_series or want_series <= unit_series
+            if tag_ok and series_ok:
+                return True
+        else:
+            if (want_tags & unit_tags) or (want_series & unit_series):
+                return True
+    return False
+
+
+def api_support_buckets(payload: dict) -> dict:
+    """按关卡限定筛选机体，并按玩家已拥有的支援角色分堆返回可选机体。
+
+    只做汇总与匹配，不写库。前端拿到结果后由用户多选并生成队伍草稿。
+    """
+    tags = _bucket_csv(payload.get("tags"))
+    series = _bucket_csv(payload.get("series"))
+    exclude = _bucket_csv(payload.get("exclude"))
+    q = str(payload.get("q") or "").strip()
+    type_ = str(payload.get("type") or "").strip()
+    rarity = str(payload.get("rarity") or "").strip()
+    wfx = _bucket_csv(payload.get("wfx"))
+    tag_mode = str(payload.get("tag_mode") or "any")
+    wfx_mode = str(payload.get("wfx_mode") or "any")
+    match = str(payload.get("match") or "and")
+    limit = min(max(_bucket_int(payload.get("limit"), 120), 1), 200)
+
+    base = api_picker(
+        "units", q, "library", rarity, type_, series, tags, tag_mode,
+        "rarity", "desc", limit, 0,
+        acq="", wfx=wfx, wfx_mode=wfx_mode,
+        skills="", skill_mode="any", support="",
+        exclude=exclude, match=match, cond="", form="", full_cond=False,
+    )
+    units = [dict(u) for u in (base.get("items") or [])]
+
+    # 可选：按关卡对驾驶员的系列/词条限制反查机体（使用原作/人工映射驾驶员）
+    pilot_series = _bucket_csv(payload.get("pilot_series"))
+    pilot_tags = _bucket_csv(payload.get("pilot_tags"))
+    pilot_tag_mode = str(payload.get("pilot_tag_mode") or "any")
+    if (pilot_series or pilot_tags) and units:
+        wanted_series = {_bucket_int(x) for x in pilot_series.split(",") if x.strip().isdigit()}
+        wanted_tags = {t for t in pilot_tags.split(",") if t.strip()}
+        conn = _conn()
+        try:
+            pilot_rows = _all(
+                conn,
+                "SELECT id, tags, series_id, series_ids FROM character",
+            )
+        finally:
+            conn.close()
+        pilot_by_id = {_bucket_int(r.get("id")): dict(r) for r in pilot_rows}
+        kept = []
+        for unit in units:
+            assoc = pairing.canonical_assoc(unit_id=_bucket_int(unit.get("id")))
+            pilot = (assoc or {}).get("pilot") or {}
+            row = pilot_by_id.get(_bucket_int(pilot.get("id")))
+            if not row:
+                continue
+            tags = set(_json_list(row.get("tags")))
+            series = {_bucket_int(x) for x in _json_list(row.get("series_ids"))}
+            if not series and row.get("series_id"):
+                series.add(_bucket_int(row["series_id"]))
+            series_ok = not wanted_series or bool(wanted_series & series)
+            if pilot_tag_mode == "all":
+                tags_ok = not wanted_tags or wanted_tags <= tags
+            else:
+                tags_ok = not wanted_tags or bool(wanted_tags & tags)
+            if series_ok and tags_ok:
+                unit["canonical_pilot"] = {
+                    "id": _bucket_int(pilot.get("id")),
+                    "name": pilot.get("name") or "",
+                    "rarity": pilot.get("rarity") or 0,
+                    "role": pilot.get("role") or 0,
+                    "role_label": pilot.get("role_label") or "",
+                }
+                kept.append(unit)
+        units = kept
+
+    # 批量取武器，避免逐台请求 /api/units/{id}
+    weapon_rows: dict[int, list[dict]] = {}
+    ids = [_bucket_int(u.get("id")) for u in units if u.get("id")]
+    if ids:
+        placeholders = ",".join("?" for _ in ids)
+        conn = _conn()
+        try:
+            rows = _all(
+                conn,
+                f"SELECT * FROM unit_weapon WHERE unit_id IN ({placeholders}) "
+                "ORDER BY unit_id, sort",
+                ids,
+            )
+        finally:
+            conn.close()
+        for row in rows:
+            weapon_rows.setdefault(_bucket_int(row.get("unit_id")), []).append(dict(row))
+
+    for unit in units:
+        uid = _bucket_int(unit.get("id"))
+        weapons = []
+        for row in weapon_rows.get(uid, []):
+            try:
+                effects = json.loads(row.get("weapon_effects") or "[]")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                effects = []
+            effect_names = [
+                str(e.get("name")) for e in effects
+                if isinstance(e, dict) and e.get("name")
+            ]
+            try:
+                attrs = [
+                    _bucket_int(x) for x in json.loads(row.get("weapon_attrs") or "[]")
+                    if str(x).strip().isdigit()
+                ]
+            except (TypeError, ValueError, json.JSONDecodeError):
+                attrs = []
+            if not attrs and row.get("weapon_attr"):
+                attrs = [_bucket_int(row["weapon_attr"])]
+            is_map = str(row.get("map_weapon_range") or "") not in ("", "null", "0")
+            weapons.append({
+                "weapon_id": _bucket_int(row.get("weapon_id")),
+                "name": row.get("name") or "—",
+                "power": _bucket_int(row.get("power_lv5")) or _bucket_int(row.get("power")),
+                "range": _bucket_int(row.get("range_max")),
+                "attrs": attrs,
+                "attrs_label": "、".join(WEAPON_ATTR.get(a, f"#{a}") for a in attrs) or "—",
+                "effects": effect_names,
+                "effect_names": [_effect_base(n) for n in effect_names],
+                "is_map": is_map,
+            })
+        usable = [w for w in weapons if not w["is_map"]] or weapons
+        top = max(usable, key=lambda w: (w["power"], w["range"])) if usable else None
+        unit["top_weapon"] = top
+        unit["max_range"] = max((w["range"] for w in usable), default=0)
+        unit["damage_types"] = sorted({
+            WEAPON_ATTR.get(a, f"#{a}") for w in usable for a in w["attrs"]
+        })
+        unit["effects"] = sorted({
+            name for w in weapons for name in w["effect_names"]
+        })
+
+    role_counts = Counter(u.get("role_label") or "—" for u in units)
+    effect_counts = Counter(name for u in units for name in u["effects"])
+    damage_counts = Counter(t for u in units for t in u["damage_types"])
+    role_order = [ROLE_NAMES[i] for i in (1, 2, 3) if ROLE_NAMES.get(i) in role_counts]
+    role_order += sorted(k for k in role_counts if k not in role_order)
+    summary = {
+        "total": len(units),
+        "roles": [{"name": k, "count": role_counts[k]} for k in role_order],
+        "effects": [
+            {"name": k, "count": v} for k, v in effect_counts.most_common(30)
+        ],
+        "damage_types": [
+            {"name": k, "count": v} for k, v in damage_counts.most_common()
+        ],
+    }
+
+    buckets = []
+    seen_supporters: set[int] = set()
+    for raw_id in (payload.get("supporter_ids") or []):
+        sid = _bucket_int(raw_id)
+        if not sid or sid in seen_supporters:
+            continue
+        seen_supporters.add(sid)
+        detail = api_supporter_detail(sid)
+        if not detail:
+            continue
+        groups = detail.get("cond_groups") or []
+        hit_ids = [
+            _bucket_int(u["id"]) for u in units
+            if _support_group_hits_unit(u, groups)
+        ]
+        buckets.append({
+            "id": sid,
+            "name": detail.get("name") or f"支援角色{sid}",
+            "rarity": detail.get("rarity") or 0,
+            "leader_pct": detail.get("leader_pct") or 0,
+            "conditions": [{
+                "text": g.get("text") or "",
+                "mode": g.get("mode") or "single",
+                "tags": g.get("tags") or [],
+                "series": [s.get("name") for s in (g.get("series") or []) if s.get("name")],
+            } for g in groups],
+            "unit_ids": hit_ids,
+            "count": len(hit_ids),
+        })
+    buckets.sort(key=lambda b: (-_bucket_int(b["leader_pct"]), -_bucket_int(b["rarity"]), b["id"]))
+
+    return {
+        "ok": True,
+        "units": units,
+        "summary": summary,
+        "buckets": buckets,
+        "total": len(units),
+    }
 
 
 def _ensure_char_edit_log(conn) -> None:
@@ -4973,6 +5216,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             api_path = self.path.split("?")[0]
+            if api_path == "/api/team/support-buckets":
+                length = int(self.headers.get("Content-Length") or 0)
+                body: dict = {}
+                if 0 < length <= 512 * 1024:
+                    try:
+                        parsed = json.loads(
+                            self.rfile.read(length).decode("utf-8") or "{}"
+                        )
+                        if isinstance(parsed, dict):
+                            body = parsed
+                    except (ValueError, UnicodeDecodeError):
+                        body = {}
+                return self._send_json(api_support_buckets(body))
             if api_path == "/api/crawl":
                 length = int(self.headers.get("Content-Length") or 0)
                 body = {}

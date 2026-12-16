@@ -14,6 +14,15 @@ const state = {
   search: { type: "skill", kind: "all", q: "", sorts: [{ k: "rarity", o: "desc" }], page: 0, size: 25 },
 };
 let currentSupporter = null;
+
+// 组队：按已拥有支援角色分堆选机体
+const SB_OWNED_PLANS = new Set(["已拥有", "培养中", "已毕业"]);
+const sbState = {
+  series: "", tags: [], wfx: "",
+  pilotSeries: "", pilotTags: [],
+  units: [], buckets: [], summary: null,
+  selected: new Map(),
+};
 const colWidths = {};
 const colFlex = {};
 
@@ -1273,6 +1282,17 @@ async function initFilterControls() {
     (v) => { if (v) { pairUnitState.tags.push(v); renderPairTagChips(); ppLoad(0); } }, false);
   initCombobox("#pp-wfx-box", WFX_OPTIONS, () => "",
     (v) => { pairUnitState.wfx.push(v); renderPairWfxChips(); ppLoad(0); }, false);
+  // 组队「按支援分堆」弹窗复用同一批选项
+  initCombobox("#sb-series-box", seriesOpts, () => sbState.series,
+    (v) => { sbState.series = String(v || ""); renderSbSelectedFilters(); }, true);
+  initCombobox("#sb-tag-box", tagOpts(unitTags), () => "",
+    (v) => { if (v && !sbState.tags.includes(v)) sbState.tags.push(v); renderSbSelectedFilters(); }, false);
+  initCombobox("#sb-wfx-box", WFX_OPTIONS, () => sbState.wfx,
+    (v) => { sbState.wfx = String(v || ""); renderSbSelectedFilters(); }, true);
+  initCombobox("#sb-pilot-series-box", seriesOpts, () => sbState.pilotSeries,
+    (v) => { sbState.pilotSeries = String(v || ""); renderSbSelectedFilters(); }, true);
+  initCombobox("#sb-pilot-tag-box", tagOpts(charTags), () => "",
+    (v) => { if (v && !sbState.pilotTags.includes(v)) sbState.pilotTags.push(v); renderSbSelectedFilters(); }, false);
 }
 
 /* ---------- 筛选选项数量（facet counts） ---------- */
@@ -6464,6 +6484,329 @@ function updateTeamConflictHint() {
     `<br><span class="muted">重新点击对应卡片选择一次即可修正。</span>`;
 }
 
+/* ---------- 组队：按已拥有支援角色分堆选机体 ---------- */
+
+function sbOwnedSupporters() {
+  const rows = (typeof shelf !== "undefined" && Array.isArray(shelf)) ? shelf : [];
+  return rows.filter((x) => x && x.kind === "supporters" && SB_OWNED_PLANS.has(x.plan || "想要"));
+}
+
+function sbExistingSupporterIds() {
+  return usedIdsAcrossTeams("supporter", null, null);
+}
+
+function sbExistingUnitIds() {
+  return usedIdsAcrossTeams("unit", null, null);
+}
+
+function sbSelectedIds(exceptBucketId) {
+  const set = new Set();
+  sbState.selected.forEach((ids, bid) => {
+    if (String(bid) === String(exceptBucketId)) return;
+    ids.forEach((id) => set.add(String(id)));
+  });
+  return set;
+}
+
+function renderSbSelectedFilters() {
+  const box = $("#sb-selected-filters");
+  if (!box) return;
+  const chips = [];
+  if (sbState.series) {
+    const label = (comboboxes["#sb-series-box"]?.options || [])
+      .find((o) => String(o.value) === String(sbState.series))?.label || sbState.series;
+    chips.push(`<span class="chip">系列：${esc(label)} <button type="button" data-sb-remove="series" title="移除">×</button></span>`);
+  }
+  sbState.tags.forEach((t) => chips.push(
+    `<span class="chip">词条：${esc(t)} <button type="button" data-sb-remove="tag" data-v="${esc(t)}" title="移除">×</button></span>`
+  ));
+  if (sbState.pilotSeries) {
+    const label = (comboboxes["#sb-pilot-series-box"]?.options || [])
+      .find((o) => String(o.value) === String(sbState.pilotSeries))?.label || sbState.pilotSeries;
+    chips.push(`<span class="chip">驾驶员系列：${esc(label)} <button type="button" data-sb-remove="pilot-series" title="移除">×</button></span>`);
+  }
+  sbState.pilotTags.forEach((t) => chips.push(
+    `<span class="chip">驾驶员词条：${esc(t)} <button type="button" data-sb-remove="pilot-tag" data-v="${esc(t)}" title="移除">×</button></span>`
+  ));
+  if (sbState.wfx) chips.push(
+    `<span class="chip">特效：${esc(wfxLabel(sbState.wfx))} <button type="button" data-sb-remove="wfx" title="移除">×</button></span>`
+  );
+  box.innerHTML = chips.join("") || '<span class="muted">未设置关卡限定，将按全机体库筛选</span>';
+  box.querySelectorAll("[data-sb-remove]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const kind = b.dataset.sbRemove;
+      if (kind === "series") { sbState.series = ""; syncCombobox("#sb-series-box"); }
+      else if (kind === "pilot-series") { sbState.pilotSeries = ""; syncCombobox("#sb-pilot-series-box"); }
+      else if (kind === "wfx") { sbState.wfx = ""; syncCombobox("#sb-wfx-box"); }
+      else if (kind === "pilot-tag") { sbState.pilotTags = sbState.pilotTags.filter((t) => t !== b.dataset.v); }
+      else { sbState.tags = sbState.tags.filter((t) => t !== b.dataset.v); }
+      renderSbSelectedFilters();
+    });
+  });
+}
+
+function renderSbSummary(summary) {
+  const box = $("#sb-summary");
+  if (!box) return;
+  if (!summary || !summary.total) {
+    box.innerHTML = '<div class="empty">没有符合条件的机体，请放宽关卡限定。</div>';
+    return;
+  }
+  const chips = (items, cls) => (items || []).slice(0, 12).map((x) =>
+    `<span class="chip ${cls || ""}">${esc(x.name)} ×${x.count}</span>`).join(" ") || '<span class="muted">—</span>';
+  box.innerHTML = `
+    <div class="sb-sum-card"><h4>结果总数 ${summary.total}</h4>
+      <div class="sb-chips">${chips(summary.roles)}</div></div>
+    <div class="sb-sum-card"><h4>伤害类型</h4>
+      <div class="sb-chips">${chips(summary.damage_types)}</div></div>
+    <div class="sb-sum-card"><h4>武器特效</h4>
+      <div class="sb-chips">${chips(summary.effects)}</div></div>`;
+}
+
+function sbFilteredUnits() {
+  const q = ($("#sb-sub-q")?.value || "").trim().toLowerCase();
+  const role = $("#sb-sub-role")?.value || "";
+  const damage = $("#sb-sub-damage")?.value || "";
+  const effect = $("#sb-sub-effect")?.value || "";
+  return (sbState.units || []).filter((u) => {
+    if (role && u.role_label !== role) return false;
+    if (damage && !(u.damage_types || []).includes(damage)) return false;
+    if (effect && !(u.effects || []).includes(effect)) return false;
+    if (q) {
+      const hay = [u.name, u.role_label, u.series_name, ...(u.tags || []),
+        ...(u.effects || []), u.top_weapon?.name].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderSbUnits() {
+  const box = $("#sb-units");
+  if (!box) return;
+  const units = sbFilteredUnits();
+  const count = $("#sb-sub-count");
+  if (count) count.textContent = `显示 ${units.length} / ${sbState.units.length} 台`;
+  if (!units.length) {
+    box.innerHTML = '<div class="empty">再筛选后没有机体，请放宽条件。</div>';
+    return;
+  }
+  box.innerHTML = units.map((u) => {
+    const w = u.top_weapon || {};
+    return `<article class="sb-unit">
+      <div class="sb-unit-head">${rarityBadge(u.rarity)}<b>${esc(u.name)}</b>${roleBadge(u.role, u.role_label)}</div>
+      <div class="sb-unit-meta">
+        <div>${esc(u.series_name || "—")} · ${(u.tags || []).slice(0, 5).map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") || '<span class="muted">无词条</span>'}</div>
+        <div>最强武器：${esc(w.name || "—")} · 威力 ${fmtNum(w.power || 0)} · 射程 ${esc(w.range ?? "—")} · ${esc(w.attrs_label || "—")}</div>
+        <div>伤害类型：${(u.damage_types || []).map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") || '<span class="muted">—</span>'}</div>
+        <div>特效：${(u.effects || []).slice(0, 6).map((e) => `<span class="chip">${esc(e)}</span>`).join(" ") || '<span class="muted">无</span>'}</div>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+function renderSbBuckets() {
+  const box = $("#sb-buckets");
+  if (!box) return;
+  const shown = new Set(sbFilteredUnits().map((u) => String(u.id)));
+  const used = sbExistingUnitIds();
+  if (!sbState.buckets.length) {
+    box.innerHTML = '<div class="empty">没有可用的已拥有支援角色。请先在「我的收藏」里把支援角色标记为已拥有 / 培养中 / 已毕业。</div>';
+    return;
+  }
+  box.innerHTML = sbState.buckets.map((b) => {
+    const ids = (b.unit_ids || []).filter((id) => shown.has(String(id)));
+    const selected = sbState.selected.get(b.id) || new Set();
+    const conds = (b.conditions || []).slice(0, 4).map((c) =>
+      `<span class="chip" title="${esc(c.text)}">${esc(c.text || [...(c.tags || []), ...(c.series || [])].join("、") || "通用")}</span>`).join(" ");
+    const rows = ids.map((id) => {
+      const u = sbState.units.find((x) => String(x.id) === String(id));
+      if (!u) return "";
+      const other = sbSelectedIds(b.id);
+      const blocked = used.has(String(id)) || other.has(String(id));
+      const checked = selected.has(String(id));
+      const why = used.has(String(id)) ? "已被现有队伍占用" : other.has(String(id)) ? "已在其他支援堆中选中" : "";
+      return `<div class="sb-bucket-row ${blocked && !checked ? "blocked" : ""}">
+        <label title="${esc(why)}">
+          <input type="checkbox" data-bucket="${esc(b.id)}" data-unit="${esc(id)}" ${checked ? "checked" : ""} ${blocked && !checked ? "disabled" : ""}>
+          <span>
+            <span class="sb-name">${esc(u.name)}</span>
+            ${rarityBadge(u.rarity)}${roleBadge(u.role, u.role_label)}
+            <span class="sb-sub">${esc(u.top_weapon?.name || "—")} · ${esc((u.damage_types || []).join("/"))} · ${esc((u.effects || []).slice(0, 3).join("、"))}${why ? ` · <b>${esc(why)}</b>` : ""}</span>
+          </span>
+        </label>
+      </div>`;
+    }).join("");
+    return `<article class="sb-bucket owned" data-bucket="${esc(b.id)}">
+      <div class="sb-bucket-head">${rarityBadge(b.rarity)}<b>${esc(b.name)}</b><span class="chip">加成 +${esc(b.leader_pct)}%</span><span class="muted">可选 ${ids.length} 台</span></div>
+      <div class="sb-bucket-meta">条件：${conds || '<span class="muted">无限制</span>'}</div>
+      <div class="sb-bucket-list">${rows || '<div class="empty">当前再筛选下无机体</div>'}</div>
+    </article>`;
+  }).join("");
+  bindSbBucketEvents();
+}
+
+function bindSbBucketEvents() {
+  const box = $("#sb-buckets");
+  if (!box) return;
+  box.querySelectorAll('input[type="checkbox"][data-bucket]').forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const bid = cb.dataset.bucket;
+      const uid = String(cb.dataset.unit);
+      let set = sbState.selected.get(bid);
+      if (!set) { set = new Set(); sbState.selected.set(bid, set); }
+      if (cb.checked) {
+        if (set.size >= 5) {
+          cb.checked = false;
+          alert("每个支援堆最多选 5 台机体");
+          return;
+        }
+        const other = sbSelectedIds(bid);
+        if (sbExistingUnitIds().has(uid) || other.has(uid)) {
+          cb.checked = false;
+          alert("该机体已被其他队伍或其他支援堆占用");
+          return;
+        }
+        set.add(uid);
+      } else {
+        set.delete(uid);
+      }
+      renderSbBuckets();
+    });
+  });
+}
+
+async function runSupportBucketQuery() {
+  const btn = $("#sb-query");
+  const msg = $("#sb-msg");
+  if (msg) msg.textContent = "正在筛选…";
+  if (btn) btn.disabled = true;
+  try {
+    const owned = sbOwnedSupporters().filter((s) => !sbExistingSupporterIds().has(String(s.id)));
+    const body = {
+      q: $("#sb-q")?.value || "",
+      rarity: $("#sb-rarity")?.value || "",
+      type: $("#sb-type")?.value || "",
+      series: sbState.series || "",
+      tags: sbState.tags || [],
+      tag_mode: $("#sb-tag-mode")?.value || "any",
+      match: $("#sb-match")?.value || "and",
+      wfx: sbState.wfx || "",
+      wfx_mode: "any",
+      pilot_series: sbState.pilotSeries || "",
+      pilot_tags: sbState.pilotTags || [],
+      pilot_tag_mode: $("#sb-pilot-tag-mode")?.value || "any",
+      exclude: [...sbExistingUnitIds()],
+      supporter_ids: owned.map((s) => Number(s.id)).filter(Boolean),
+      limit: 150,
+    };
+    const res = await apiPost("/api/team/support-buckets", body);
+    if (!res || !res.ok) throw new Error(res?.error || "筛选失败");
+    sbState.units = res.units || [];
+    sbState.buckets = res.buckets || [];
+    sbState.summary = res.summary || null;
+    sbState.selected = new Map();
+
+    const dmgSel = $("#sb-sub-damage"), effSel = $("#sb-sub-effect");
+    if (dmgSel) dmgSel.innerHTML = '<option value="">全部伤害类型</option>' +
+      (res.summary?.damage_types || []).map((x) => `<option value="${esc(x.name)}">${esc(x.name)} (${x.count})</option>`).join("");
+    if (effSel) effSel.innerHTML = '<option value="">全部特效</option>' +
+      (res.summary?.effects || []).map((x) => `<option value="${esc(x.name)}">${esc(x.name)} (${x.count})</option>`).join("");
+
+    renderSbSummary(sbState.summary);
+    renderSbUnits();
+    renderSbBuckets();
+    if (msg) msg.textContent = owned.length
+      ? `已按 ${owned.length} 位已拥有支援角色分堆`
+      : "未找到已拥有 / 培养中 / 已毕业的收藏支援角色，分堆为空";
+  } catch (e) {
+    if (msg) msg.textContent = `筛选失败：${e.message || e}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function resetSbFilters() {
+  sbState.series = "";
+  sbState.tags = [];
+  sbState.wfx = "";
+  sbState.pilotSeries = "";
+  sbState.pilotTags = [];
+  ["#sb-q", "#sb-sub-q"].forEach((s) => { const el = $(s); if (el) el.value = ""; });
+  ["#sb-rarity", "#sb-type", "#sb-tag-mode", "#sb-match", "#sb-pilot-tag-mode", "#sb-sub-role", "#sb-sub-damage", "#sb-sub-effect"].forEach((s) => {
+    const el = $(s); if (el) el.selectedIndex = 0;
+  });
+  syncCombobox("#sb-series-box"); syncCombobox("#sb-tag-box"); syncCombobox("#sb-wfx-box");
+  syncCombobox("#sb-pilot-series-box"); syncCombobox("#sb-pilot-tag-box");
+  renderSbSelectedFilters();
+  runSupportBucketQuery();
+}
+
+function openSupportBucketModal() {
+  const modal = $("#support-bucket-modal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  renderSbSelectedFilters();
+  runSupportBucketQuery();
+}
+
+async function generateSupportBucketTeams() {
+  const msg = $("#sb-msg");
+  const plans = [...sbState.selected.entries()].filter(([, ids]) => ids && ids.size);
+  if (!plans.length) {
+    if (msg) msg.textContent = "请先在至少一个支援角色堆里勾选机体";
+    return;
+  }
+  if (msg) msg.textContent = "正在生成队伍草稿…";
+  const usedUnits = sbExistingUnitIds();
+  const usedPilots = usedIdsAcrossTeams("pilot", null, null);
+  const created = [];
+  for (const [bid, ids] of plans) {
+    const bucket = sbState.buckets.find((b) => String(b.id) === String(bid));
+    if (!bucket) continue;
+    const team = newTeam();
+    team.name = `${bucket.name} 方案`;
+    team.supporter = { id: bucket.id, name: bucket.name, rarity: bucket.rarity };
+    let slot = 0;
+    for (const uid of ids) {
+      if (slot >= 5 || usedUnits.has(String(uid))) continue;
+      const u = sbState.units.find((x) => String(x.id) === String(uid));
+      if (!u) continue;
+      const s = team.slots[slot];
+      const ultimate = (u.tags || []).includes("终极");
+      s.unit = { id: u.id, name: u.name, rarity: u.rarity, role: u.role, role_label: u.role_label, ultimate };
+      s.star = ultimate ? 0 : 3;
+      if (u.top_weapon?.weapon_id) s.weapon = { id: u.top_weapon.weapon_id, name: u.top_weapon.name };
+      let pilot = u.canonical_pilot || null;
+      if (!pilot) {
+        try {
+          const c = await api(`/api/canonical?unit_id=${encodeURIComponent(u.id)}`);
+          pilot = c && c.pilot ? c.pilot : null;
+        } catch (_) {}
+      }
+      if (pilot && !usedPilots.has(String(pilot.id))) {
+        s.pilot = { id: pilot.id, name: pilot.name, rarity: pilot.rarity, role: pilot.role, role_label: pilot.role_label };
+        usedPilots.add(String(pilot.id));
+      }
+      usedUnits.add(String(uid));
+      slot += 1;
+    }
+    if (!team.slots.some((s) => s.unit)) continue;
+    teamState.teams.push(team);
+    created.push(team.id);
+  }
+  if (!created.length) {
+    if (msg) msg.textContent = "没有可生成的队伍，请检查选择";
+    return;
+  }
+  saveTeamState();
+  renderTeam();
+  created.forEach((id) => computeTeam(id));
+  $("#support-bucket-modal").classList.add("hidden");
+  activateTab("team");
+  if (msg) msg.textContent = `已生成 ${created.length} 支队伍草稿`;
+}
+
 async function openTeamUnitPicker(team, slot) {
   // 队伍已选支援角色时，取其「词条」(标签) 作为机体选择器的默认过滤
   let defaultTags = [];
@@ -6564,6 +6907,15 @@ function initTeam() {
     teamState.teams.push(newTeam());
     saveTeamState();
     renderTeam();
+  });
+  $("#team-support-buckets")?.addEventListener("click", openSupportBucketModal);
+  $("#sb-close")?.addEventListener("click", () => $("#support-bucket-modal").classList.add("hidden"));
+  $("#sb-query")?.addEventListener("click", runSupportBucketQuery);
+  $("#sb-reset")?.addEventListener("click", resetSbFilters);
+  $("#sb-generate")?.addEventListener("click", generateSupportBucketTeams);
+  ["#sb-sub-q", "#sb-sub-role", "#sb-sub-damage", "#sb-sub-effect"].forEach((sel) => {
+    $(sel)?.addEventListener("input", () => { renderSbUnits(); renderSbBuckets(); });
+    $(sel)?.addEventListener("change", () => { renderSbUnits(); renderSbBuckets(); });
   });
 
   const list = $("#team-list");

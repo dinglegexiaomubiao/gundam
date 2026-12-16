@@ -139,6 +139,14 @@
 - 方案对比差值一定取 `item.result.first`（不是 `item.first`），否则静默变 `+NaN`；差值显式拼 `+/-`，不要依赖 `Intl.signDisplay`。
 - 测试：`tests/js/damage_scenarios_smoke.js`、`tests/test_damage.py::TestDamageSimSteps`。
 
+## 支援分堆组队约定
+- 用户确认口径：按「每个支援角色一堆」；支援来源只取收藏中 plan 为「已拥有/培养中/已毕业」；每堆多选后生成多支独立队伍草稿，跨队伍/跨堆去重并评分。
+- 后端 `POST /api/team/support-buckets` 只做汇总不写库；返回 units（含 top_weapon/damage_types/effects/series_ids/canonical_pilot）、summary、buckets（按 `cond_groups` 命中）。
+- 机体限定用 `api_picker("units",...)`；驾驶员限定用 `pairing.canonical_assoc()` 反查机体，再按驾驶员 tags/series_ids 过滤。
+- 前端入口 `#team-support-buckets` → `#support-bucket-modal`；三级流程：关卡限定 → 结果再筛选 → 支援分堆多选；每堆最多 5 台。
+- 分堆中已占用机体、其他堆已选机体必须禁用；生成队伍时机体/驾驶员/支援都做跨队伍去重，武器用非 MAP 最强武器。
+- 测试：`tests/test_support_buckets.py`、`tests/js/team_support_buckets_smoke.js`。
+
 ## Git 远端约定
 - origin 已改为 `git@github.com:dinglegexiaomubiao/gundam.git`（SSH）。`~/.ssh/config` 把 github.com 走 `ssh.github.com:443`，用 `id_ed25519_github`。
 - 原因：本机 HTTPS 代理到 github.com 经常 502 / Empty reply；SSH 443 稳定可用。以后 push/fetch 直接用 origin 即可，不要切回 HTTPS。

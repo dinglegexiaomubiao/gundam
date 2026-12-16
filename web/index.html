@@ -601,6 +601,7 @@
     <section id="tab-team" class="tab" role="tabpanel" aria-label="组队" data-page-node-id="8tCEe69YdTys4ZfBFLmCxk">
       <div class="toolbar team-toolbar" data-page-node-id="Et9lDDnYEtMGwfs3EQZQiW">
         <button id="team-add" class="cond-btn" title="新增一支队伍" data-page-node-id="3ZV7uCSXh194DWSbojnokz">＋ 新增队伍</button>
+        <button id="team-support-buckets" class="cond-btn" title="按关卡限定筛选机体，并按已拥有支援角色分堆多选组队">按支援分堆组队</button>
         <span class="muted" data-page-node-id="PkDqHnwGHCVkDPBmxiyK8d">每支队伍可在卡片顶部独立设置「敌方基准」；机体 / 驾驶员 / 支援角色在各队伍间不可重复</span>
         <span class="team-legend" title="机体/驾驶员类型" data-page-node-id="Tm1Lg9QpXzWvB2hKc4Ns7d">
           <span><i class="lg-1"></i>攻击型</span>
@@ -807,6 +808,95 @@
       </div>
       <div id="picker-list" class="list picker-list" data-page-node-id="eQwnGKteY7GMqJfvFjuB8S"></div>
       <div id="picker-pager" class="pager" data-page-node-id="lVmSMAVnUmyOEUo4GY9AD6"></div>
+    </div>
+  </div>
+
+  <div id="support-bucket-modal" class="modal hidden" role="dialog" aria-label="按支援角色分堆组队">
+    <div class="modal-box sb-modal-box">
+    <div class="modal-head">
+      <span>按支援角色分堆组队 · 关卡限定筛选</span>
+      <button id="sb-close" aria-label="关闭对话框">×</button>
+    </div>
+    <div class="sb-body">
+      <section class="sb-step">
+        <h3>① 关卡限定筛选</h3>
+        <p class="muted">按关卡要求的系列 / 词条筛选机体。结果会同时汇总类型、伤害类型与武器特效。</p>
+        <div class="toolbar sb-filter-bar">
+          <input id="sb-q" type="search" placeholder="机体名称…" aria-label="机体名称">
+          <select id="sb-rarity" aria-label="稀有度">
+            <option value="">全部稀有度</option><option value="5">UR</option>
+            <option value="4">SSR</option><option value="3">SR</option>
+            <option value="2">R</option><option value="1">N</option>
+          </select>
+          <select id="sb-type" aria-label="机体类型">
+            <option value="">全部类型</option><option value="1">攻击型</option>
+            <option value="2">耐久型</option><option value="3">支援型</option>
+          </select>
+          <div class="sbox" id="sb-series-box">
+            <input class="sbox-input" placeholder="搜索系列…" autocomplete="off" aria-label="限定系列">
+            <div class="sbox-list hidden"></div>
+            <button class="sbox-clear hidden" type="button" title="清除" aria-label="清除系列">×</button>
+          </div>
+          <div class="sbox" id="sb-tag-box">
+            <input class="sbox-input" placeholder="搜索词条…" autocomplete="off" aria-label="限定词条">
+            <div class="sbox-list hidden"></div>
+            <button class="sbox-clear hidden" type="button" title="清除" aria-label="清除词条">×</button>
+          </div>
+          <select id="sb-tag-mode" aria-label="多词条匹配模式">
+            <option value="any">满足任一词条</option><option value="all">满足全部词条</option>
+          </select>
+          <select id="sb-match" aria-label="系列与词条组合模式">
+            <option value="and">系列 且 词条</option><option value="or">系列 或 词条</option>
+          </select>
+          <span class="muted">驾驶员限定</span>
+          <div class="sbox" id="sb-pilot-series-box">
+            <input class="sbox-input" placeholder="驾驶员系列…" autocomplete="off" aria-label="驾驶员限定系列">
+            <div class="sbox-list hidden"></div>
+            <button class="sbox-clear hidden" type="button" title="清除" aria-label="清除驾驶员系列">×</button>
+          </div>
+          <div class="sbox" id="sb-pilot-tag-box">
+            <input class="sbox-input" placeholder="驾驶员词条…" autocomplete="off" aria-label="驾驶员限定词条">
+            <div class="sbox-list hidden"></div>
+            <button class="sbox-clear hidden" type="button" title="清除" aria-label="清除驾驶员词条">×</button>
+          </div>
+          <select id="sb-pilot-tag-mode" aria-label="驾驶员多词条匹配模式">
+            <option value="any">满足任一驾驶员词条</option><option value="all">满足全部驾驶员词条</option>
+          </select>
+          <div class="sbox" id="sb-wfx-box">
+            <input class="sbox-input" placeholder="武器特效…" autocomplete="off" aria-label="武器特效">
+            <div class="sbox-list hidden"></div>
+            <button class="sbox-clear hidden" type="button" title="清除" aria-label="清除武器特效">×</button>
+          </div>
+          <button id="sb-query" class="cond-btn primary">筛选机体</button>
+          <button id="sb-reset" class="cond-btn">重置</button>
+        </div>
+        <div id="sb-selected-filters" class="sb-chips"></div>
+        <div id="sb-summary" class="sb-summary"></div>
+      </section>
+
+      <section class="sb-step">
+        <h3>② 筛选结果再筛选</h3>
+        <div class="toolbar sb-sub-bar">
+          <input id="sb-sub-q" type="search" placeholder="结果内搜索名称 / 词条…" aria-label="结果内搜索">
+          <select id="sb-sub-role" aria-label="结果类型"><option value="">全部类型</option><option value="攻击型">攻击型</option><option value="耐久型">耐久型</option><option value="支援型">支援型</option></select>
+          <select id="sb-sub-damage" aria-label="伤害类型"><option value="">全部伤害类型</option></select>
+          <select id="sb-sub-effect" aria-label="武器特效"><option value="">全部特效</option></select>
+          <button id="sb-sub-clear" class="cond-btn">清除再筛选</button>
+          <span id="sb-sub-count" class="muted"></span>
+        </div>
+        <div id="sb-units" class="sb-units"></div>
+      </section>
+
+      <section class="sb-step">
+        <h3>③ 按已拥有支援角色分堆多选</h3>
+        <p class="muted">来源：我的收藏中计划为「已拥有 / 培养中 / 已毕业」的支援角色；每堆最多选 5 台，同一机体不能在多堆重复选。</p>
+        <div id="sb-buckets" class="sb-buckets"></div>
+        <div class="sb-actions">
+          <button id="sb-generate" class="cond-btn primary">生成所选队伍草稿</button>
+          <span id="sb-msg" class="muted"></span>
+        </div>
+      </section>
+    </div>
     </div>
   </div>
 

@@ -1330,6 +1330,38 @@ SSP（Super SP）是部分机体在 SP 之上的最终形态，属性与技能�
     无 HP 时返回空 steps 且不破坏错误结构）。
   - 实测：Python 211 项、JS 10 个冒烟文件全部通过；`node --check web/app.js` 通过。
 
+### 10.16 组队：按已拥有支援角色分堆组队
+
+用户口径（已确认）：**每个支援角色一堆**；支援来源只取「我的收藏」中计划为
+**已拥有 / 培养中 / 已毕业**的支援角色；各堆多选后**生成多支独立队伍草稿**，
+自动避开跨队伍重复并计算评分。
+
+- **入口与流程**（`web/index.html` + `web/app.js`）：
+  - 组队页新增「按支援分堆组队」按钮，打开 `#support-bucket-modal`。
+  - ① 关卡限定：机体系列 / 词条（`tag_mode` + `match`）、武器特效；
+    **驾驶员限定**用 `pairing.canonical_assoc()` 反查机体，支持驾驶员系列 / 词条。
+  - 结果汇总：按 `role_label` / `damage_types` / `effects`（特效去 `LVn` 后统计）给出数量。
+  - ② 再筛选：结果内按名称/词条、类型、伤害类型、武器特效二次过滤，只影响展示与可选集合。
+  - ③ 分堆：每个收藏支援角色一张列表，列出其 `cond_groups` 能覆盖的机体；每堆最多 5 台。
+    已被现有队伍占用的机体、或已在其他支援堆选中的机体，会被禁用。
+  - 「生成所选队伍草稿」：每个支援堆生成一支队伍，写入支援角色 + 机体 + 非 MAP 最强武器 +
+    原作驾驶员；驾驶员也做跨队伍去重；生成后保存并触发 `/api/team/preview`。
+- **后端**（`src/webapp.py`）：
+  - `POST /api/team/support-buckets` → `api_support_buckets(payload)`，不写库。
+  - 复用 `api_picker("units", ...)` 做机体限定，`exclude` 排除已占用机体；
+    驾驶员限定先取 `canonical_assoc`，再按 `character.tags/series_ids` 过滤。
+  - 批量读 `unit_weapon`，为每台机体补 `top_weapon`（含 `weapon_id`、威力、射程、伤害类型）、
+    `max_range`、`damage_types`、`effects`。
+  - 支援分堆用 `api_supporter_detail()` 的 `cond_groups`；`_support_group_hits_unit()`
+    按 `mode=and|or` 判断标签/系列命中，无条件的支援视为通用。
+  - `api_picker()` 的机体结果新增 `series_ids` 字段，供驾驶员/支援条件匹配使用（对旧调用兼容）。
+- **回归测试**：
+  - `tests/test_support_buckets.py`（7 项：条件分支、特效归一、汇总结构、支援命中、
+    驾驶员词条反查、exclude）；
+  - `tests/js/team_support_buckets_smoke.js`（13 项：收藏口径、汇总、二级筛选、
+    禁用规则、生成队伍与保存请求）。
+  - 实测：Python 218 项、JS 11 个冒烟文件全部通过；`node --check web/app.js` 通过。
+
 ---
 
 ## 11. 故障排查与维护
