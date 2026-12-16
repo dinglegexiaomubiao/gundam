@@ -107,5 +107,60 @@ class TestSupportBucketsIntegration(unittest.TestCase):
         self.assertNotIn(uid, [int(u["id"]) for u in got["units"]])
 
 
+@unittest.skipUnless(_db_ready(), "本地库不存在，跳过支援分堆集成校验")
+class TestSupportBucketsHttp(unittest.TestCase):
+    """生产 nginx 只放行 GET/HEAD，分堆筛选必须支持 GET + payload。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        from http.server import ThreadingHTTPServer
+        from src.webapp import Handler
+
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(
+            target=cls.server.serve_forever, daemon=True
+        )
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_get_payload_可用(self):
+        import json
+        import urllib.parse
+        import urllib.request
+
+        body = {"limit": 1, "supporter_ids": []}
+        url = (
+            f"http://127.0.0.1:{self.port}/api/team/support-buckets?payload="
+            + urllib.parse.quote(json.dumps(body))
+        )
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertLessEqual(len(data["units"]), 1)
+
+    def test_post_仍然可用(self):
+        import json
+        import urllib.request
+
+        body = json.dumps({"limit": 1, "supporter_ids": []}).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/team/support-buckets",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(data["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

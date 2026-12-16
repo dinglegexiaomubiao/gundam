@@ -1347,7 +1347,9 @@ SSP（Super SP）是部分机体在 SP 之上的最终形态，属性与技能�
   - 「生成所选队伍草稿」：每个支援堆生成一支队伍，写入支援角色 + 机体 + 非 MAP 最强武器 +
     原作驾驶员；驾驶员也做跨队伍去重；生成后保存并触发 `/api/team/preview`。
 - **后端**（`src/webapp.py`）：
-  - `POST /api/team/support-buckets` → `api_support_buckets(payload)`，不写库。
+  - `GET /api/team/support-buckets?payload=<URL 编码 JSON>` 与 `POST /api/team/support-buckets`
+    均调用 `api_support_buckets(payload)`，不写库。生产站 nginx 是只读站点（只放行 GET/HEAD），
+    前端默认走 GET + payload，保证公网可用；POST 保留给本地/内网。
   - 复用 `api_picker("units", ...)` 做机体限定，`exclude` 排除已占用机体；
     驾驶员限定先取 `canonical_assoc`，再按 `character.tags/series_ids` 过滤。
   - 批量读 `unit_weapon`，为每台机体补 `top_weapon`（含 `weapon_id`、威力、射程、伤害类型）、
@@ -1356,11 +1358,11 @@ SSP（Super SP）是部分机体在 SP 之上的最终形态，属性与技能�
     按 `mode=and|or` 判断标签/系列命中，无条件的支援视为通用。
   - `api_picker()` 的机体结果新增 `series_ids` 字段，供驾驶员/支援条件匹配使用（对旧调用兼容）。
 - **回归测试**：
-  - `tests/test_support_buckets.py`（7 项：条件分支、特效归一、汇总结构、支援命中、
-    驾驶员词条反查、exclude）；
-  - `tests/js/team_support_buckets_smoke.js`（13 项：收藏口径、汇总、二级筛选、
-    禁用规则、生成队伍与保存请求）。
-  - 实测：Python 218 项、JS 11 个冒烟文件全部通过；`node --check web/app.js` 通过。
+  - `tests/test_support_buckets.py`（9 项：条件分支、特效归一、汇总结构、支援命中、
+    驾驶员词条反查、exclude、HTTP GET payload 与 POST 均可用）；
+  - `tests/js/team_support_buckets_smoke.js`（16 项：收藏口径、汇总、二级筛选、
+    禁用规则、生成队伍与保存请求、查询走 GET + payload）。
+  - 实测：Python 220 项、JS 11 个冒烟文件全部通过；`node --check web/app.js` 通过。
 
 ---
 

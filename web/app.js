@@ -6700,7 +6700,10 @@ async function runSupportBucketQuery() {
       supporter_ids: owned.map((s) => Number(s.id)).filter(Boolean),
       limit: 150,
     };
-    const res = await apiPost("/api/team/support-buckets", body);
+    // 用 GET + payload：生产站 nginx 只放行 GET/HEAD（只读站点），POST 会 405
+    const res = await api(
+      "/api/team/support-buckets?payload=" + encodeURIComponent(JSON.stringify(body))
+    );
     if (!res || !res.ok) throw new Error(res?.error || "筛选失败");
     sbState.units = res.units || [];
     sbState.buckets = res.buckets || [];

@@ -5162,6 +5162,19 @@ class Handler(BaseHTTPRequestHandler):
                 q.get("def_vigor", ["normal"])[0]))
         if path == "/api/team/list":
             return self._send_json(api_team_list())
+        if path == "/api/team/support-buckets":
+            # 生产 nginx 是只读站点（只放行 GET/HEAD），这里提供 GET + payload JSON，
+            # 让支援分堆筛选在公网站点也能用；POST 版本保留给本地/内网调用。
+            payload: dict = {}
+            raw = q.get("payload", [""])[0]
+            if raw:
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        payload = parsed
+                except (ValueError, TypeError):
+                    payload = {}
+            return self._send_json(api_support_buckets(payload))
         parts = path.split("/")
         if len(parts) == 4 and parts[1] == "api":
             kind, item_id = parts[2], parts[3]

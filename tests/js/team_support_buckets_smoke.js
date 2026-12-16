@@ -151,6 +151,26 @@ const TESTS = `(async () => {
   o.weaponIds = created.map((t) => t.slots[0].weapon && t.slots[0].weapon.id).join(',');
   o.pilotIds = created.map((t) => t.slots[0].pilot && t.slots[0].pilot.id).join(',');
   o.saveCalls = __calls.filter((c) => c.url.indexOf('/api/team/save') === 0).length;
+
+  // 查询接口在只读生产站（nginx 仅放行 GET）也必须可用：应走 GET + payload
+  sbState.pilotSeries = '机动战士高达';
+  sbState.pilotTags = ['新人类'];
+  __calls.length = 0;
+  __armed = true;
+  await runSupportBucketQuery();
+  __armed = false;
+  const qcall = __calls.find((c) => c.url.indexOf('/api/team/support-buckets?payload=') === 0);
+  o.queryMethod = qcall ? qcall.method : '';
+  o.queryHasPilot = false;
+  o.querySupporterIds = '';
+  if (qcall) {
+    try {
+      const qs = JSON.parse(decodeURIComponent(qcall.url.split('?payload=')[1] || '{}'));
+      o.queryHasPilot = qs.pilot_series === '机动战士高达' && Array.isArray(qs.pilot_tags) && qs.pilot_tags[0] === '新人类';
+      o.querySupporterIds = (qs.supporter_ids || []).join(',');
+    } catch (_) {}
+  }
+  o.queryNoPost = !__calls.some((c) => c.url.indexOf('/api/team/support-buckets') === 0 && c.method === 'POST');
   return o;
 })()`;
 
@@ -172,6 +192,9 @@ ctx.__outPromise.then((o) => {
     ['队伍带上最强武器', o.weaponIds === '20,30'],
     ['队伍自动带入不同驾驶员', o.pilotIds === '900,901'],
     ['新队伍已请求保存', o.saveCalls >= 2],
+    ['查询走 GET + payload（兼容只读生产站）', o.queryMethod === 'GET' && o.queryNoPost === true],
+    ['查询载荷带驾驶员限定', o.queryHasPilot === true],
+    ['查询载荷带已拥有支援角色', o.querySupporterIds === '300'],
   ];
   let bad = 0;
   for (const [name, ok] of checks) {
