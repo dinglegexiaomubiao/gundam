@@ -2206,7 +2206,7 @@ def api_units(q: str, rarity: str, acq: str, series: str, type_: str,
     conn = _conn()
     rows = _all(
         conn,
-        f"""SELECT u.id, u.rarity, u.name, u.role, u.series_id, s.name AS series_name,
+        f"""SELECT u.id, u.rarity, u.name, u.icon, u.role, u.series_id, s.name AS series_name,
                    u.attack, u.defense, u.mobility, u.movement,
                    u.max_attack, u.max_defense, u.max_mobility,
                    u.max_hp, u.max_en, u.max_movement, u.stat_bonuses, u.tags,
@@ -3405,7 +3405,7 @@ def api_characters(q: str, rarity: str, series: str, type_: str,
     counter_guard = _counter_guard_ids(conn)
     rows = _all(
         conn,
-        f"""SELECT c.id, c.rarity, c.name, s.name AS series_name,
+        f"""SELECT c.id, c.rarity, c.name, c.icon, s.name AS series_name,
                    c.role, c.ranged, c.melee, c.defense, c.reaction, c.awaken,
                    max_ranged, max_melee, max_defense, max_reaction, max_awaken,
                    sp_max_ranged, sp_max_melee, sp_max_defense, sp_max_reaction, sp_max_awaken,
@@ -3667,7 +3667,7 @@ def api_supporters(q: str, tags: str, tag_mode: str, skills: str, skill_mode: st
     series_by_id = {r[0]: r[1] for r in conn.execute("SELECT id, name FROM series")}
     rows = _all(
         conn,
-        f"""SELECT s.id, s.rarity, s.name, s.tags,
+        f"""SELECT s.id, s.rarity, s.name, s.icon, s.tags,
                   s.max_hp_addition_value, s.max_attack_addition_value,
                   s.acquisition_route
            FROM supporter s {w} ORDER BY s.id""",

@@ -2418,3 +2418,63 @@ nav button.active::after {
 @media(max-width:700px){.gg-tools>*{max-width:100%}.gg-tools a{margin-left:0}.gg-star{min-width:30px}}
 
 #gg-recent{max-height:220px;overflow:auto;margin-bottom:12px}#gg-recent button{margin:3px}
+
+/* Tactical archive */
+:root{--bg:#080f19;--panel:#101e2e;--line:#253d52;--accent:#46cbee;--muted:#9aafc2}
+body{background:#080f19;color:#e2edf7}
+header{background:#0c1826;border-bottom:1px solid #21425b}
+.logo-scan,.hud-light-bar,.hud-dot::after{display:none}
+.logo-inner,.hud-dot,.tab.active,.list-row,.kpi-card,.modal-box{animation:none!important}
+#tabs{gap:3px;flex-wrap:nowrap;scrollbar-width:thin}
+#tabs button{padding:10px 14px;color:#acc3d7}
+#tabs button.active,.display-tools [aria-pressed=true]{background:#12364b;color:#74e4ff;border-color:#36849e}
+#tabs button:before,#tabs button:after{display:none}
+.tab .toolbar{padding:14px;border:1px solid #21384f;border-radius:12px;background:#0e1b2a}
+.tab .toolbar button:not(.chip-x){background:#16334a;color:#caedff}
+#tab-overview>.gg-tools{padding:26px 22px;border:1px solid #284965;border-radius:14px;background:linear-gradient(102deg,#102339 20%,transparent),repeating-linear-gradient(125deg,#142d44 0 2px,#102538 2px 17px)}
+#tab-overview>.gg-tools:before{content:"G 世纪永恒   /   战术资料库";width:100%;font-size:clamp(20px,3vw,30px);font-weight:700;letter-spacing:.07em;color:#e4f6ff;margin-bottom:8px}
+#tab-overview>.gg-tools button{background:#0c1e31;color:#a3ebff;padding:9px 14px;border:1px solid #315870}
+.kpi-card:hover,.list-row:hover,.tab button:hover{transform:none!important}
+.display-tools{display:flex;align-items:center;gap:6px;margin:14px 0}
+.display-tools strong{margin-right:auto;font-size:17px}
+.display-tools button{border:1px solid var(--line);border-radius:6px;background:#101d2c;color:#adc4d9;padding:8px 13px}
+.deck-off{display:none!important}
+.deck{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:14px}
+.dcard{position:relative;--rank:#6c8ca6;border-radius:12px;background:#101e2e;border:1px solid #243b51;overflow:hidden}
+.rank-5{--rank:#67e5ff}.rank-4{--rank:#ffd47b}.rank-3{--rank:#bc9bff}
+.dcard:hover,.dcard:focus-within{border-color:var(--rank)}
+.deck button{cursor:pointer;font:inherit;transition:none;border:0;color:inherit;padding:0;background:none}
+.d-open{display:block;text-align:left;width:100%}
+.d-art{height:124px;display:grid;place-items:center;position:relative;background:radial-gradient(ellipse at 50% 100%,#28587855,transparent 70%),linear-gradient(130deg,#192e43,#0c1724);border-bottom:2px solid var(--rank)}
+.d-art>span:first-child{color:#71859b;font-size:11px;letter-spacing:3px}
+.d-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#13253a}
+.d-art .badge{position:absolute;top:10px;left:10px;color:var(--rank);background:#071322;border:1px solid currentColor}
+.deck .d-save{position:absolute;right:6px;top:6px;border-radius:50%;background:#061626df;color:#ffce62;width:34px;height:34px;font-size:20px}
+.d-open strong,.d-open small{display:block;margin:10px 12px 0;line-height:1.45}
+.d-open strong{min-height:2.9em;font-size:15px}
+.d-open small{margin-top:4px;color:#8fc6df;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.d-stats{display:flex;padding:10px 0;border-top:1px solid #26384b;margin:10px 10px 0}
+.d-stats span{flex:1;color:#99aec3;font-size:11px}
+.d-stats b{display:block;color:#e8f3ff;font-size:13px;font-variant-numeric:tabular-nums}
+.modal-box{border:1px solid #315674;background:#0d1927}
+#modal-title{color:#b5eeff}
+@media(max-width:650px){
+.deck{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.d-art{height:106px}.d-open strong{font-size:13px}.d-stats b{font-size:11px}
+#tabs button{padding:9px 11px}.tab .toolbar{padding:9px}
+#tab-overview>.gg-tools{padding:14px}
+}
+
+.toolbar.compact>.advanced{display:none!important}
+.tab .toolbar .sbox-input{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.tab .toolbar>.sbox{min-width:0}
+.tab .toolbar>[id$="-q"]{flex:1 1 250px;min-width:0}
+.tab .toolbar>[id$="-search"]{background:#59d7f4;color:#071725;font-weight:700}
+.tab .toolbar>button[aria-expanded]{border:1px solid #346581;color:#9ceaff}
+.tab:has(.display-tools [data-mode=table][aria-pressed=true]){overflow-x:auto}
+.tab:has(.display-tools [data-mode=table][aria-pressed=true]) :is(.list,.list-head){min-width:1024px}
+@media(max-width:650px){
+.tab .toolbar.compact>*{flex:1 1 40%;min-width:0}
+.tab .toolbar.compact>[id$="-q"]{flex-basis:100%}
+.tab .toolbar.compact>button{padding:8px 4px}
+}

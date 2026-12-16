@@ -191,7 +191,7 @@ function roleChip(role, label) {
   const r = Number(role) || 0;
   const cls = r === 1 ? "t-atk" : r === 2 ? "t-tank" : r === 3 ? "t-sup" : "t-unknown";
   const html = ROLE_MARK[r] ? `<i>${ROLE_MARK[r]}</i>` : "";
-  return `<span class="type-chip ${cls}" data-role="${r}" title="类型：${esc(label ?? "—")}">${html}${esc(label ?? "—")}</span>`;
+  return `<span class="type-chip ${cls}" data-role="${r}" aria-label="${esc(label ?? "—")}">${html}${esc(label ?? "—")}</span>`;
 }
 
 function lvBadge(level) {
@@ -224,18 +224,6 @@ function statCellBar(value, key) {
   </span>`;
 }
 
-/* Staggered Reveal：为列表行添加错峰淡入动画 */
-function applyStagger(rootSel) {
-  const root = typeof rootSel === "string" ? document.querySelector(rootSel) : rootSel;
-  if (!root) return;
-  const rows = root.querySelectorAll(".list-row");
-  rows.forEach((r, i) => {
-    r.classList.remove("stagger-in");
-    void r.offsetWidth; // 强制重排以重启动画
-    r.style.animationDelay = `${Math.min(i * 22, 360)}ms`;
-    r.classList.add("stagger-in");
-  });
-}
 
 /* 分段分数条（10 格）：score 最大参考值默认 100 */
 function segScoreBar(score, max = 100, showGrade = true) {
@@ -1524,7 +1512,7 @@ async function loadUnits(page = state.units.page) {
   pager("unit", d.total, s.page, s.size, loadUnits);
   updateSortArrows("units");
   applyColWidths("units");
-  applyStagger("#unit-list");
+
 }
 
 /* ---------- 机体详情：形态切换（地形/武器/能力） ---------- */
@@ -2391,7 +2379,7 @@ async function loadCharacters(page = state.characters.page) {
   pager("char", d.total, s.page, s.size, loadCharacters);
   updateSortArrows("characters");
   applyColWidths("chars");
-  applyStagger("#char-list");
+
 }
 
 async function openCharacter(id) {
@@ -3074,7 +3062,7 @@ async function loadSupporters(page = state.supporters.page) {
   pager("sup", d.total, s.page, s.size, loadSupporters);
   applyColWidths("sups");
   updateSortArrows("supporters");
-  applyStagger("#sup-list");
+
 }
 
 async function openSupporter(id) {
@@ -3203,7 +3191,7 @@ async function loadSearch(page = state.search.page) {
   pager("sr", d.total, s.page, s.size, loadSearch);
   applyColWidths("sr");
   updateSortArrows("search");
-  applyStagger("#sr-result");
+
 }
 
 $("#sr-search").addEventListener("click", () => {
@@ -3240,7 +3228,7 @@ async function loadStages(page = state.stages.page) {
     r.addEventListener("click", () => openStage(r.dataset.id)));
   pager("stage", d.total, s.page, s.size, loadStages);
   applyColWidths("stages");
-  applyStagger("#stage-list");
+
 }
 
 async function openStage(id) {

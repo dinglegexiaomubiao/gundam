@@ -58,7 +58,7 @@ function starRows(selector,kind,rows){
     const x=rows[i], btn=document.createElement('button');
     btn.className='gg-star';
     const match=s=>s.kind===kind&&String(s.id)===String(x.id);
-    const paint=()=>{btn.textContent=shelf.some(match)?'★':'☆';btn.title=shelf.some(match)?'取消收藏':'加入收藏';};
+    const paint=()=>{btn.textContent=shelf.some(match)?'★':'☆';btn.setAttribute('aria-label',shelf.some(match)?'取消收藏':'加入收藏');};
     paint();
     btn.onclick=e=>{
       e.stopPropagation();
@@ -68,6 +68,7 @@ function starRows(selector,kind,rows){
     };
     row.querySelector('.name').prepend(btn);
   });
+  renderDeck(selector,kind,rows);
 }
 async function guidePage(term=''){
   const root=$('#tab-guide');
@@ -87,4 +88,101 @@ async function guidePage(term=''){
     groups.onclick=e=>{if(e.target.dataset.id)openUnit(e.target.dataset.id);};
     q.oninput=kind.onchange=draw;draw();
   } catch {groups.textContent='获取资料失败，请重新进入该页面';}
+}
+// Only visible thumbnails enter the queue. Never subscribe to pointer movement.
+const pictures = new Set();
+let inFlight = 0;
+function drainPictures(){
+  while(inFlight<3 && pictures.size){
+    const img=pictures.values().next().value;
+    pictures.delete(img);
+    if(!img.isConnected || !img.getClientRects().length) continue;
+    observer.unobserve(img);
+    inFlight++;
+    img.onload=img.onerror=e=>{
+      img.hidden=e.type==='error';
+      inFlight--;
+      drainPictures();
+    };
+    img.src=img.dataset.url;
+  }
+}
+const observer=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    if(entry.isIntersecting) pictures.add(entry.target);
+    else pictures.delete(entry.target);
+  }
+  drainPictures();
+});
+function renderDeck(selector,kind,rows){
+  const list=$(selector), tab=list.closest('.tab'), head=tab.querySelector('.list-head');
+  let tools=tab.querySelector('.display-tools');
+  if(!tools){
+    tools=document.createElement('div');
+    tools.className='display-tools';
+    tools.innerHTML='<strong>'+names[kind]+'图鉴</strong><button data-mode="cards">卡片</button><button data-mode="table">无图表格</button>';
+    head.before(tools);
+    list.insertAdjacentHTML('afterend','<div class="deck"></div>');
+  }
+  const grid=tab.querySelector('.deck');
+  const originals=list.querySelectorAll('.list-row');
+  function switchMode(mode){
+    const cards=mode==='cards';
+    grid.querySelectorAll('img').forEach(img=>{observer.unobserve(img);pictures.delete(img);});
+    grid.replaceChildren();
+    for(const el of [head,list])el.classList.toggle('deck-off',cards);
+    grid.classList.toggle('deck-off',!cards);
+    tools.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+    if(!cards)return;
+    if(!rows.length){grid.textContent='没有匹配结果，请调整筛选条件';return;}
+    const fields=kind==='units'?[['攻击','atk_f'],['防御','def_f'],['机动','mob_f']]:
+      kind==='characters'?[['射击','ranged_f'],['格斗','melee_f'],['觉醒','awaken_f']]:
+      [['攻击加成','max_attack_addition_value'],['HP 加成','max_hp_addition_value']];
+    grid.innerHTML=rows.map((r,i)=>{
+      const thumb=/^[a-z0-9_-]+$/i.test(r.icon||'') ? '<img width="112" height="112" alt="" decoding="async" fetchpriority="low" referrerpolicy="no-referrer" data-url="https://img.kusoge.xyz/ggenet/thumb/thum_'+r.icon+'.webp">' : '';
+      const sub=r.role_label || r.active_skill || r.series_name || names[kind];
+      return '<article data-i="'+i+'" class="dcard rank-'+Number(r.rarity)+'"><button class="d-open">'+
+        '<span class="d-art"><span aria-hidden="true">'+esc(names[kind])+'</span>'+thumb+rarityBadge(r.rarity)+'</span>'+
+        '<strong>'+esc(r.name)+'</strong><small>'+esc(sub)+'</small><span class="d-stats">'+
+        fields.map(([label,key])=>'<span>'+label+'<b>'+esc(fmtNum(r[key])??'—')+'</b></span>').join('')+
+        '</span></button><button class="d-save" aria-label="收藏 '+esc(r.name)+'">'+originals[i].querySelector('.gg-star').textContent+'</button></article>';
+    }).join('');
+    grid.querySelectorAll('img').forEach(img=>observer.observe(img));
+  }
+  grid.onclick=e=>{
+    const card=e.target.closest('article');
+    if(!card)return;
+    const original=originals[card.dataset.i], save=e.target.closest('.d-save');
+    if(save){
+      const star=original.querySelector('.gg-star');
+      star.click();save.textContent=star.textContent;
+    }else original.click();
+  };
+  tools.onclick=e=>{
+    const mode=e.target.dataset.mode;
+    if(!mode)return;
+    try{localStorage.setItem('gge.display',mode);}catch{}
+    switchMode(mode);
+  };
+  let mode='cards';
+  try{mode=localStorage.getItem('gge.display')||(navigator.connection?.saveData?'table':'cards');}catch{}
+  switchMode(mode);
+}
+
+for(const prefix of ['unit','char','sup']){
+  const bar=document.getElementById(prefix+'-q').parentElement;
+  const toggle=document.createElement('button');
+  toggle.type='button';
+  toggle.textContent='更多筛选 ＋';
+  toggle.setAttribute('aria-expanded','false');
+  for(const field of bar.children){
+    if(!['q','rarity','search','reset'].some(key=>field.id===prefix+'-'+key))field.classList.add('advanced');
+  }
+  bar.classList.add('compact');
+  toggle.onclick=()=>{
+    const closed=bar.classList.toggle('compact');
+    toggle.setAttribute('aria-expanded',String(!closed));
+    toggle.textContent=closed?'更多筛选 ＋':'收起筛选 −';
+  };
+  bar.append(toggle);
 }
